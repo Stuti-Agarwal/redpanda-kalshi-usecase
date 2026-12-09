@@ -8,6 +8,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -154,16 +155,12 @@ func parseFilter(q url.Values) (store.Filter, error) {
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 {
-			return f, &badParam{"limit must be a positive integer"}
+			return f, errors.New("limit must be a positive integer")
 		}
 		f.Limit = min(n, maxLimit)
 	}
 	return f, nil
 }
-
-type badParam struct{ msg string }
-
-func (b *badParam) Error() string { return b.msg }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")

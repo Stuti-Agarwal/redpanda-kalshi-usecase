@@ -66,6 +66,10 @@ func run(ctx context.Context, getenv func(string) string) error {
 		var moves []market.Move
 		for _, r := range recs {
 			t, err := market.ParseTrade(r.Value)
+			if err == nil && t.Time.After(time.Now().Add(time.Minute)) {
+				// One trade stamped far in the future would push the watermark there and make every later trade "late".
+				err = fmt.Errorf("trade %s is dated in the future: %s", t.ID, t.Time.Format(time.RFC3339))
+			}
 			if err != nil {
 				m.BadTrades.Inc()
 				log.Warn("bad trade skipped", "partition", r.Partition, "offset", r.Offset, "err", err)

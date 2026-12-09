@@ -63,7 +63,8 @@ func extractPrompt(mv market.Move, m market.Market, items []market.Item, reverse
 		if reversed { // the verify pass shows the same items in the opposite order
 			it = items[len(items)-1-i]
 		}
-		fmt.Fprintf(&b, "[%s] %s | %s\n%s\n", it.ID, it.Time.UTC().Format(time.RFC3339), Sanitize(it.Source, 80), wrapUntrusted("ITEM", it.Text))
+		// The source name stays out of the prompt: it is outside data and the model does not need it.
+		fmt.Fprintf(&b, "[%s] %s\n%s\n", it.ID, it.Time.UTC().Format(time.RFC3339), wrapUntrusted("ITEM", it.Text))
 	}
 	return extractSystem, b.String(), extractSchema
 }

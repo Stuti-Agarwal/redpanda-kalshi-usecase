@@ -25,3 +25,7 @@ CREATE TABLE connect_cursor (
     key   text PRIMARY KEY,
     value text NOT NULL
 );
+
+-- Seeded so that the ingest never has to tell "no cursor yet" from "the read failed".
+-- 0 means: start a few minutes back.
+INSERT INTO connect_cursor (key, value) VALUES ('trades_min_ts', '{"_cursor":0}');

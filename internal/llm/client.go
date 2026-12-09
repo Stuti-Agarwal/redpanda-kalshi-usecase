@@ -32,8 +32,6 @@ func New(cfg config.LLM, hc *http.Client, breaker *Breaker) *Client {
 	return &Client{cfg: cfg, hc: hc, breaker: breaker}
 }
 
-func (c *Client) Model() string { return c.cfg.Model }
-
 type chatRequest struct {
 	Model          string        `json:"model"`
 	Messages       []chatMessage `json:"messages"`

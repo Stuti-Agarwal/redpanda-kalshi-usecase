@@ -19,6 +19,8 @@ type Decision struct {
 
 // tolerance is how far after the window start evidence still counts as "before".
 // GDELT stamps articles in 15-minute steps; a weather observation carries its own time.
+// shortcut: an observation's time is when it was measured, and the public feed shows it some minutes later,
+// so "before" is generous for weather. Record the time each observation was first seen once a poller exists.
 func tolerance(kind market.Kind) time.Duration {
 	if kind == market.News {
 		return 15 * time.Minute
