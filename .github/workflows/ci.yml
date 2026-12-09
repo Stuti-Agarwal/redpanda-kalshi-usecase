@@ -1,3 +1,20 @@
 # CI: go vet, go test -race, govulncheck, connect lint and connect test on every push.
 # Uses the same pinned Connect image as compose.
 # No deploy step.
+
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go build ./...
+      - run: make lint
+      - run: make test
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

@@ -34,6 +34,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
+	ops.HealthcheckArg(cfg.Addr)
 	log := ops.NewLogger(cfg.LogLevel, "api")
 	log.Info("starting", "config", cfg.Redacted())
 

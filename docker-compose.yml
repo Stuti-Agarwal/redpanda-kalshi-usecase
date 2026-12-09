@@ -1,3 +1,198 @@
 # Services: redpanda (dev-container), topic-init, postgres:16, ollama + model-pull init, connect (streams mode), detector, worker, api, kalshi-stub.
 # Healthchecks and depends_on so a clean docker compose up needs no manual steps; only the API is published, on 127.0.0.1:28080.
 # Go services run non-root, read-only, with capabilities dropped; every setting comes from env with a default, except LLM_MODEL.
+
+name: uc2
+
+# TODO(owner): LLM_MODEL has no default until the benchmark picks one. Until then it must be set in .env
+# (cp .env.example .env). Once chosen, change every ${LLM_MODEL:?...} below to ${LLM_MODEL:-<the model>}
+# so that a plain `docker compose up` needs no setup.
+x-llm-model: &llm-model ${LLM_MODEL:?Set LLM_MODEL in .env - see .env.example}
+
+# Database passwords have local-only defaults: Postgres is not published outside the compose network.
+x-go: &go
+  build: .
+  image: uc2-integrity:local
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://redpanda:9092
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  topic-init:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
+    depends_on:
+      redpanda: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "-c"]
+    # Creating a topic that exists is an error, so the last line decides the exit code.
+    command:
+      - |
+        rpk -X brokers=redpanda:9092 topic create kalshi.trades kalshi.trades.skipped kalshi.moves kalshi.dlq -p 6 -c retention.ms=604800000
+        rpk -X brokers=redpanda:9092 topic create kalshi.findings -p 6 -c cleanup.policy=compact
+        rpk -X brokers=redpanda:9092 topic describe kalshi.trades kalshi.trades.skipped kalshi.moves kalshi.dlq kalshi.findings >/dev/null
+    restart: "no"
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: integrity
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
+      CONNECT_DB_PASSWORD: ${CONNECT_DB_PASSWORD:-local-dev-only}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:-local-dev-only}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:-local-dev-only}
+    volumes:
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./db/init.sh:/docker-entrypoint-initdb.d/02-roles.sh:ro
+    healthcheck:
+      # The roles are created last, so this passes only when the init scripts have finished.
+      test: ["CMD-SHELL", "psql -U postgres -d integrity -tAc \"select 1 from pg_roles where rolname='api_ro'\" | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  ollama:
+    image: ollama/ollama:0.40.21
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  # Pulls the model once into the named volume. The worker does not wait for it:
+  # until the model answers, its circuit breaker holds the moves in the topic.
+  model-pull:
+    image: ollama/ollama:0.40.21
+    depends_on:
+      ollama: { condition: service_healthy }
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", *llm-model]
+    restart: "no"
+
+  # Local stand-in for the Kalshi API. Idle unless KALSHI_BASE_URL points at it:
+  #   KALSHI_BASE_URL=http://kalshi-stub:8080/trade-api/v2
+  kalshi-stub:
+    <<: *go
+    command: ["/app/stub"]
+    environment:
+      STUB_WINDOW: ${DETECT_WINDOW:-5m}
+      STUB_JUMP_EVERY: ${STUB_JUMP_EVERY:-6}
+    healthcheck:
+      test: ["CMD", "/app/stub", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  connect:
+    image: docker.redpanda.com/redpandadata/connect:4.122.0
+    depends_on:
+      topic-init: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      kalshi-stub: { condition: service_healthy }
+    working_dir: /connect
+    volumes:
+      - ./connect:/connect:ro
+    command: ["streams", "-r", "resources.yaml", "streams/ingest_trades.yaml", "streams/sink_findings.yaml", "streams/recheck.yaml"]
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      CONNECT_DATABASE_URL: postgres://connect_rw:${CONNECT_DB_PASSWORD:-local-dev-only}@postgres:5432/integrity?sslmode=disable
+      KALSHI_BASE_URL: ${KALSHI_BASE_URL:-https://external-api.kalshi.com/trade-api/v2}
+      HTTP_USER_AGENT: ${HTTP_USER_AGENT:-market-integrity-watch/0.1 (take-home exercise)}
+      SKIP_TICKER_REGEX: ${SKIP_TICKER_REGEX:-^KXMVE}
+      POLL_INTERVAL: ${POLL_INTERVAL:-5s}
+      RECHECK_INTERVAL: ${RECHECK_INTERVAL:-5m}
+      RECHECK_AFTER: ${RECHECK_AFTER:-60 minutes}
+      RECHECK_UNTIL: ${RECHECK_UNTIL:-6 hours}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:4195/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  detector:
+    <<: *go
+    command: ["/app/detector"]
+    depends_on:
+      topic-init: { condition: service_completed_successfully }
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      DETECT_WINDOW: ${DETECT_WINDOW:-5m}
+      DETECT_MIN_DELTA: ${DETECT_MIN_DELTA:-0.15}
+      DETECT_MIN_CONTRACTS: ${DETECT_MIN_CONTRACTS:-200}
+      DETECT_VOLUME_MULT: ${DETECT_VOLUME_MULT:-4}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    healthcheck:
+      test: ["CMD", "/app/detector", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  worker:
+    <<: *go
+    command: ["/app/worker"]
+    depends_on:
+      topic-init: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      DATABASE_URL: postgres://worker_ro:${WORKER_DB_PASSWORD:-local-dev-only}@postgres:5432/integrity?sslmode=disable
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+      LLM_MODEL: *llm-model
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-120s}
+      VERIFY_BASE_URL: ${VERIFY_BASE_URL:-}
+      VERIFY_MODEL: ${VERIFY_MODEL:-}
+      VERIFY_API_KEY: ${VERIFY_API_KEY:-}
+      KALSHI_BASE_URL: ${KALSHI_BASE_URL:-https://external-api.kalshi.com/trade-api/v2}
+      HTTP_USER_AGENT: ${HTTP_USER_AGENT:-market-integrity-watch/0.1 (take-home exercise)}
+      STATIONS_FILE: /app/seed/stations.json
+      NEAR_CLOSE: ${NEAR_CLOSE:-10m}
+      CONF_PUBLISH: ${CONF_PUBLISH:-0.8}
+      CONF_VERIFY: ${CONF_VERIFY:-0.5}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    healthcheck:
+      test: ["CMD", "/app/worker", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  api:
+    <<: *go
+    command: ["/app/api"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://api_ro:${API_DB_PASSWORD:-local-dev-only}@postgres:5432/integrity?sslmode=disable
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "127.0.0.1:28080:8080"
+    healthcheck:
+      test: ["CMD", "/app/api", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+volumes:
+  ollama-models:

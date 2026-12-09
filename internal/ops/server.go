@@ -7,7 +7,10 @@ package ops
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -49,4 +52,25 @@ func Serve(ctx context.Context, addr string, h http.Handler) error {
 		return err
 	}
 	return nil
+}
+
+// HealthcheckArg runs the container healthcheck when the binary is started as "<binary> healthcheck"
+// and exits. The image is distroless, so there is no shell or curl to do it.
+func HealthcheckArg(addr string) {
+	if len(os.Args) < 2 || os.Args[1] != "healthcheck" {
+		return
+	}
+	_, port, err := net.SplitHostPort(addr)
+	if err == nil {
+		var resp *http.Response
+		if resp, err = (&http.Client{Timeout: 2 * time.Second}).Get("http://127.0.0.1:" + port + "/healthz"); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				os.Exit(0)
+			}
+			err = fmt.Errorf("status %d", resp.StatusCode)
+		}
+	}
+	fmt.Fprintln(os.Stderr, "unhealthy:", err)
+	os.Exit(1)
 }

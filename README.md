@@ -1,15 +1,137 @@
 # Kalshi market-integrity watch
 
-Outline stage: every file holds a three-line description of what it will contain, and every Go package has a `doc.go` stating its single job. Run instructions, architecture and the failure table arrive with the build; the write-up sections are written by hand by the author.
+Watches public Kalshi trades, detects sharp price moves per market, fetches public evidence for each move, and uses a local LLM to say whether public information was available **before** the move. The output is a review queue. It never says who traded or why: public trade data has no trader identity.
 
-## Repository layout
+Stack: Redpanda (broker), Redpanda Connect (ingest, filter, project, route, sink), Go (move detector, LLM worker, API), Postgres, Ollama.
+
+## Run
+
+```sh
+cp .env.example .env      # then set LLM_MODEL (see "Open item" below)
+docker compose up --build
+```
+
+Open <http://127.0.0.1:28080/> for the review queue, or `curl 'http://127.0.0.1:28080/api/findings?label=unexplained'`.
+
+The first start pulls the model into a Docker volume, so it takes a while. The worker starts before the model is ready; until the model answers, moves wait in the `kalshi.moves` topic and nothing is lost.
+
+**Open item: the default model.** `LLM_MODEL` has no default yet, so `.env` must set it. `make bench MODELS="model-a model-b"` runs the real prompts against each model and prints valid-JSON rate, cases passed and seconds per call. Once a model is chosen it becomes the compose default and the `cp .env.example .env` step goes away.
+
+**Offline or blocked network.** The default source is the live Kalshi API, which needs no key. To run on scripted data instead (three markets, one of which jumps on a schedule), add this to `.env`:
+
+```sh
+KALSHI_BASE_URL=http://kalshi-stub:8080/trade-api/v2
+```
+
+For a jump every three minutes instead of every thirty, also set `DETECT_WINDOW=1m`, `STUB_JUMP_EVERY=3` and `DETECT_VOLUME_MULT=1`.
+
+**Hosted model.** Set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` in `.env` for any OpenAI-compatible endpoint. Every setting is listed in `.env.example`.
+
+**Not verified against live Kalshi.** This was built on a network whose DNS filter blocks `kalshi.com`, so every check below ran against the stub. The Kalshi field names come from recorded samples. See "What is not verified".
+
+### Other commands
+
+| Command | What it does |
+|---|---|
+| `make test` | `go test -race ./...` |
+| `make lint` | `go vet`, `connect lint`, and the Connect mapping unit tests |
+| `make bench MODELS="a b"` | Benchmark models on the real prompts (uses the Ollama on this machine unless `LLM_BASE_URL` is set) |
+| `make replay-dlq` | Copy dead-lettered moves back to `kalshi.moves` |
+| `docker compose down` | Stop and remove the containers (add `-v` to drop the model volume) |
+
+## Architecture
+
+```
+Kalshi REST ─► ingest_trades (Connect: poll, cursor, filter, project, route) ─┬─► kalshi.trades ─► detector (Go, no LLM)
+   ▲                                                                          └─► kalshi.trades.skipped        │ 5-minute windows per ticker
+   │ GET /markets/{ticker}                                                                                     ▼
+   │                                       recheck (Connect, every 5 min) ──────────────────────────────► kalshi.moves
+   │                                            ▲ needs_review findings older than 60 min                      │
+ worker (Go, LLM) ◄─────────────────────────────┼──────────────────────────────────────────────────────────────┘
+   │  NWS observations / GDELT headlines        │
+   ├─► kalshi.findings (compacted) ─► sink_findings (Connect) ─► Postgres ─► api (Go) ─► JSON + page
+   └─► kalshi.dlq (infrastructure failures)
+```
+
+**Connect** (`connect/`). `ingest_trades` polls every 5 s with a `min_ts` cursor and follows Kalshi's page cursor. It **filters** trades that lack an id, ticker, time or numeric price, **projects** each to seven typed fields (Kalshi sends numbers as strings), and **routes** block trades and multivariate combos to `kalshi.trades.skipped` and the rest to `kalshi.trades`. The cursor is saved by a second output that runs only after the trades are acknowledged, so a crash replays a window and never skips one. `sink_findings` upserts findings into Postgres with a version guard. `recheck` gives each `needs_review` finding one second look an hour later.
+
+**Detector** (`cmd/detector`, `internal/detect`). Per ticker, 5-minute windows in event time. A move is a price change of at least 15 cents, on at least 200 contracts, at four times the trailing-hour volume. State is in memory; on start it re-reads the last 65 minutes of trades. Move ids are `ticker:window_start`, so a replay produces the same ids.
+
+**Worker** (`cmd/worker`, `internal/explain`). For each move:
+
+1. **Skip** if this move was already explained with the current prompt version.
+2. **Enrich**: fetch the market's title, rules and close time from Kalshi. The trade feed has none of these.
+3. **Stop early** if the move ended within 10 minutes of market close: label `expected`, no model call.
+4. **Route** (model call): `weather`, `news` or `none`, plus a news query. Invalid output is retried once, then defaults to `news`.
+5. **Enrich**: fetch NWS station observations or GDELT headlines, each with a timestamp.
+6. **Extract** (model call, up to two repair retries): the model cites evidence items by id with an exact quote. A quote that is not text from the cited item drops the citation.
+7. **Decide** by rule, on the timestamps recorded at fetch: supporting evidence before the window start → `explained`; only after → `unexplained`; none, or a source failed → `needs_review`.
+8. **Confidence** from quote coverage, the model's self-report, evidence completeness and timestamp margin. At 0.8 or above publish; from 0.5 run a second extraction with the evidence reversed and publish only if the label agrees; below 0.5 send to review.
+
+The model never supplies a timestamp and never picks the label.
+
+**API** (`cmd/api`). `GET /api/findings?label=&status=&limit=`, `GET /api/findings/{id}`, the queue page `/` and the finding page `/finding/{id}`. Read-only database role.
+
+Repository layout:
 
 | Path | What it holds |
 |---|---|
 | `cmd/` | One folder per binary (`detector`, `worker`, `api`, `stub`, `bench`). Each `main.go` only wires packages together |
-| `internal/` | Go packages. `market` is types only; `detect` and `explain` are pure logic; `evidence`, `llm`, `kafka`, `store` are adapters, one external system each; `worker` and `api` are glue; `config`, `ops`, `retry` are shared plumbing |
-| `connect/` | Redpanda Connect in streams mode: `resources.yaml` (cursor cache, rate limit), `streams/` (ingest, sink, recheck), `mappings/` (the trade filter and projection), `tests/` (unit tests for that mapping) |
-| `db/` | Postgres schema and the init script that creates the least-privilege roles |
-| `seed/` | Seed data: the weather-station table and benchmark cases (described in `seed/README.md`) |
-| `.github/workflows/` | CI: vet, tests, vulnerability check, Connect lint and tests |
-| `docker-compose.yml`, `Dockerfile`, `Makefile`, `.env.example` | How it runs locally: every service, one image for all binaries, short aliases, every setting |
+| `internal/` | `market` is types only; `detect` and `explain` are pure logic; `evidence`, `llm`, `kafka`, `store` are adapters, one external system each; `worker` and `api` are glue; `config`, `ops`, `retry` are shared plumbing |
+| `connect/` | `resources.yaml` (cursor cache, rate limit), `streams/` (ingest, sink, recheck), `mappings/` (trade filter and projection), `tests/` (unit tests for that mapping) |
+| `db/` | Schema and the init script that creates three least-privilege roles |
+| `seed/` | Weather-station table and benchmark cases (see `seed/README.md`) |
+| `docs/tradeoffs.md` | Each tradeoff taken: the choice, the alternative, and when the alternative wins |
+
+## What happens when something fails
+
+| Failure | What the system does | Data lost? |
+|---|---|---|
+| Kalshi returns 429 or 5xx, or times out | Connect retries with backoff. If a page still fails, the whole tick is dropped and the cursor stays where it was; the next tick asks again | No |
+| Connect crashes after writing trades, before saving the cursor | On restart it fetches the same window again. Repeated trades reach `kalshi.trades`; the detector ignores a trade id it has already counted | No. Duplicates in the topic |
+| Postgres is down when Connect reads the cursor | The tick fails and is skipped. It is not treated as a first run | No |
+| More than 10,000 trades arrive between two polls | The newest 10 pages are taken and a warning is logged | **Yes**, the older trades of that tick. A stated limit; the fix is the authenticated WebSocket |
+| Detector restarts | Re-reads 65 minutes of trades and rebuilds its windows. Moves it emits again have the same ids and the worker skips them | No |
+| Model is down, still loading, or not yet pulled | After three failed calls the circuit breaker opens and the worker stops taking moves. They wait in `kalshi.moves` (7-day retention). One move probes every 30 s | No |
+| Model returns invalid JSON or an unverifiable quote | Up to two retries with the errors fed back. Then the finding is stored as `extraction_failed` / `needs_review`. It is not dead-lettered: it is a content failure | No |
+| Model writes an accusing summary ("manipulation", "insider", ...) | Rejected and retried; if it persists, replaced by a neutral rule-written sentence | No |
+| NWS or GDELT fails | The finding is marked `evidence_complete: false`, which rules out `unexplained`. It becomes `needs_review` and gets a second look after an hour | No, but that move is less useful |
+| Kalshi market lookup fails | Three tries with backoff, then the move goes to `kalshi.dlq` with the error and source offset. `make replay-dlq` puts it back | No |
+| Worker crashes after producing a finding, before committing the offset | The move is delivered again. The seen-check skips it, or the same finding is written again with the same version | No |
+| Two results for one finding arrive out of order | The upsert keeps the higher version (the move's offset) | No |
+| Postgres is down when the sink writes | Connect retries; the findings stay in the compacted topic | No |
+| A finding record cannot be parsed by the sink | It goes to `kalshi.dlq` | No |
+
+## What is not verified
+
+- **The live Kalshi API.** Blocked on the build network. Field names, the `min_ts` and `cursor` parameters and newest-first ordering are taken from recorded samples and the public docs.
+- **A live GDELT reply.** GDELT answered HTTP 429 on every attempt during the build. The parser is tested against the documented shape.
+- **The station table** in `seed/stations.json` (series ticker → NWS station) is from memory of Kalshi's weather series and needs checking.
+- **CI** (`.github/workflows/ci.yml`) has not run.
+
+## What is missing before a customer could use it
+
+- Authentication on the API, and TLS/SASL with per-service ACLs on the broker.
+- The authenticated Kalshi WebSocket in place of REST polling.
+- Account-level data. Without it this can only say whether public information explains a price, not who traded.
+- A licensed news source with precise publication times. For weather, the time an observation became public rather than the time it was measured.
+- Labelled cases to calibrate the detector thresholds and the confidence weights.
+- Analyst workflow: assignment, notes, dispositions, and an audit trail of every finding with its inputs.
+
+## Write-up
+
+The three sections below are written by hand by the author. `docs/tradeoffs.md` holds the raw material.
+
+### Tradeoffs
+
+_To be written by the author: two of the brief's tradeoff pairs, one paragraph each, with sources._
+
+### Surprises and production risks
+
+_To be written by the author._
+
+### Why this matters
+
+_To be written by the author._
+
+_Note for the author: no public Redpanda case study naming Kalshi was found while preparing this. If the write-up says Kalshi is a Redpanda customer, cite the source for it._

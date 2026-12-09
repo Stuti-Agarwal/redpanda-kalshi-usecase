@@ -60,6 +60,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 		addr = ":8080"
 	}
 
+	ops.HealthcheckArg(addr)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /trade-api/v2/markets/trades", func(w http.ResponseWriter, r *http.Request) {
