@@ -1,0 +1,3 @@
+# Every 5 minutes: select findings still labelled needs_review whose window ended 60+ minutes ago and that were not already rechecked.
+# Re-emit each stored move to kalshi.moves with reason=recheck so evidence published after the move can be seen.
+# Level-triggered: a missed run heals on the next one.

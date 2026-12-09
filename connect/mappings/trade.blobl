@@ -1,0 +1,3 @@
+# The filter and project mapping for one Kalshi trade, kept in its own file so the stream and the unit test use the same text.
+# Drops trades without id, ticker, time or numeric price; casts strings to numbers; sets the route metadata.
+# Starts from explicit fields, never a partial root assignment.

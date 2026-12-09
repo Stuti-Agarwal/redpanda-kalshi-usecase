@@ -1,0 +1,3 @@
+# CI: go vet, go test -race, govulncheck, connect lint and connect test on every push.
+# Uses the same pinned Connect image as compose.
+# No deploy step.

@@ -1,0 +1,3 @@
+# Services: redpanda (dev-container), topic-init, postgres:16, ollama + model-pull init, connect (streams mode), detector, worker, api, kalshi-stub.
+# Healthchecks and depends_on so a clean docker compose up needs no manual steps; only the API is published, on 127.0.0.1:28080.
+# Go services run non-root, read-only, with capabilities dropped; every setting comes from env with a default, except LLM_MODEL.

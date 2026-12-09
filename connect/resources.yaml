@@ -1,0 +1,3 @@
+# Shared resources for all streams: the cursor cache (sql cache on Postgres table connect_cursor) and the Kalshi rate limit (1 request per second).
+# Loaded with -r in streams mode.
+# Connection settings come from env.

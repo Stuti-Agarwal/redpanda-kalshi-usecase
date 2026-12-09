@@ -1,0 +1,3 @@
+# Unit tests for the trade mapping in ingest_trades: string prices and counts become numbers, combos and block trades route to skipped, malformed trades are dropped.
+# Run with: connect test connect/tests.
+# Fails if a mapping drops or mis-casts a field.

@@ -1,0 +1,3 @@
+-- Tables: findings (current state per move, version-guarded upserts) and connect_cursor (Connect sql cache).
+-- Indexes for the queue page: (label, window_start desc) and status.
+-- Roles and grants are created by init.sh so passwords come from env.

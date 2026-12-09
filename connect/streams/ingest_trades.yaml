@@ -1,0 +1,3 @@
+# Every 5 s: read the cursor, page through Kalshi /markets/trades (at most 10 pages), sort, then filter malformed trades, project to seven typed fields and route watched vs skipped.
+# Output is sequential: write to Redpanda first, then save the cursor, so a crash replays instead of skipping.
+# No dedupe here on purpose: the detector ignores repeated trade ids.
