@@ -47,12 +47,22 @@ func New(d Deps, o Options) *Pipeline { return &Pipeline{d: d, o: o} }
 // A returned error is an infrastructure failure and nothing should be published.
 func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f market.Finding, skip bool, err error) {
 	hash := mv.InputHash()
-	seen, err := p.d.Seen.Seen(ctx, mv.ID, hash, PromptVersion)
-	if err != nil {
-		return f, false, fmt.Errorf("seen-check: %w", err)
+	hashes := []string{hash}
+	if mv.Reason == "" {
+		// A detector replay must not undo a finding that has already had its second look:
+		// the stored row then carries the recheck variant of this move's hash.
+		re := mv
+		re.Reason = "recheck"
+		hashes = append(hashes, re.InputHash())
 	}
-	if seen {
-		return f, true, nil // a detector replay or a redelivery: no model calls
+	for _, h := range hashes {
+		seen, err := p.d.Seen.Seen(ctx, mv.ID, h, PromptVersion)
+		if err != nil {
+			return f, false, fmt.Errorf("seen-check: %w", err)
+		}
+		if seen {
+			return f, true, nil // a detector replay or a redelivery: no model calls
+		}
 	}
 
 	// Enrichment 1: the market's rules. The trade feed has only ticker, price and size.
