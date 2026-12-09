@@ -1,3 +1,122 @@
 # Every 5 s: read the cursor, page through Kalshi /markets/trades (at most 10 pages), sort, then filter malformed trades, project to seven typed fields and route watched vs skipped.
 # Output is sequential: write to Redpanda first, then save the cursor, so a crash replays instead of skipping.
 # No dedupe here on purpose: the detector ignores repeated trade ids.
+
+input:
+  generate:
+    interval: ${POLL_INTERVAL:5s}
+    mapping: 'root = {"trades": [], "cursor": "", "pages": 0}'
+
+pipeline:
+  processors:
+    # 1. Where did we get to? A miss (first start) is not an error: begin a few minutes back.
+    - branch:
+        processors:
+          - cache:
+              resource: cursors
+              operator: get
+              key: trades_min_ts
+          - catch:
+              - mapping: 'root = {}'
+        # The cache output stores the whole marker message, {"_cursor": <unix seconds>}.
+        result_map: 'root.min_ts = this._cursor.number().catch(0)'
+    - mapping: |
+        root = this
+        root.min_ts = if this.min_ts > 0 { this.min_ts } else { now().ts_unix() - ${FIRST_LOOKBACK_SECONDS:300} }
+
+    # 2. Follow Kalshi's page cursor. Newest trades come first, so pages walk back in time to min_ts.
+    # shortcut: 10 pages x 1000 trades per tick, about 2000 trades/s; beyond that move to the authenticated WebSocket.
+    - while:
+        at_least_once: true
+        max_loops: 10
+        check: 'this.cursor != "" && !errored()'
+        processors:
+          - branch:
+              request_map: |
+                # int64: a float would be rendered as 1.79e+09 in the URL
+                meta min_ts = this.min_ts.int64()
+                meta cursor = this.cursor
+                root = ""
+              processors:
+                - http:
+                    url: ${KALSHI_BASE_URL:https://external-api.kalshi.com/trade-api/v2}/markets/trades?limit=${PAGE_LIMIT:1000}&min_ts=${! meta("min_ts") }&cursor=${! meta("cursor") }
+                    verb: GET
+                    headers:
+                      User-Agent: ${HTTP_USER_AGENT:market-integrity-watch/0.1 (take-home exercise)}
+                      Accept: application/json
+                    rate_limit: kalshi
+                    timeout: 10s
+                    retries: 3
+                    retry_period: 2s
+                    max_retry_backoff: 30s
+                    backoff_on: [429]
+              result_map: |
+                root.trades = root.trades.concat(this.trades.or([]))
+                root.cursor = this.cursor.or("")
+                root.pages = root.pages + 1
+
+    # 3. A failed page fails the whole tick: nothing is emitted and the cursor stays put, so the next tick asks again.
+    #    Emitting the pages we did get would advance the cursor past the older trades we did not.
+    - switch:
+        - check: errored()
+          processors:
+            - log:
+                level: WARN
+                message: 'trade poll failed, will retry next tick: ${! error() }'
+            - mapping: root = deleted()
+        - check: this.cursor != ""
+          processors:
+            - log:
+                level: WARN
+                message: 'page cap reached with more trades waiting; trades older than this tick''s 10 pages are skipped'
+
+    # 4. One message per trade, oldest first, followed by one cursor marker.
+    #    The next min_ts is the newest trade's second: that second is fetched again, and the detector drops the repeats.
+    - mapping: |
+        let trades = this.trades.sort_by(t -> t.created_time.or(""))
+        let next = $trades.index(-1).created_time.ts_unix().catch(null)
+        root = if $trades.length() == 0 { deleted() } else if $next == null { $trades } else { $trades.append({"_cursor": $next}) }
+    - unarchive:
+        format: json_array
+
+    # 5. Filter, project and tag the route (the cursor marker passes through untouched).
+    - switch:
+        - check: '!this.exists("_cursor")'
+          processors:
+            - mapping: 'from "mappings/trade.blobl"'
+
+output:
+  broker:
+    pattern: fan_out_sequential
+    outputs:
+      # First the trades. Only when they are acked does the second output run.
+      - switch:
+          cases:
+            - check: this.exists("_cursor")
+              output:
+                drop: {}
+            - check: meta("route") == "watched"
+              output:
+                redpanda:
+                  seed_brokers: ["${KAFKA_BROKERS:redpanda:9092}"]
+                  topic: kalshi.trades
+                  key: ${! json("ticker") }
+                  metadata:
+                    include_patterns: ["^$"]
+            - output:
+                redpanda:
+                  seed_brokers: ["${KAFKA_BROKERS:redpanda:9092}"]
+                  topic: kalshi.trades.skipped
+                  key: ${! json("ticker") }
+                  metadata:
+                    include_patterns: ["^$"]
+      # Then the cursor. A crash before this line replays the window; it never skips one.
+      - switch:
+          cases:
+            - check: this.exists("_cursor")
+              output:
+                cache:
+                  target: cursors
+                  key: trades_min_ts
+            - output:
+                drop: {}

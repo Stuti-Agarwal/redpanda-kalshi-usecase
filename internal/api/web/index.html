@@ -3,3 +3,44 @@
   Rendered with html/template so model output and headlines are escaped; refreshes every 10 s with a meta tag, no script.
   Wording is always 'needs review' style, never an accusation.
 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="10">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market moves: review queue</title>
+<style>
+body{font:15px/1.45 system-ui,sans-serif;margin:2rem auto;max-width:70rem;padding:0 1rem;color:#1a1a1a}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.4rem .6rem;border-bottom:1px solid #ddd;vertical-align:top}
+.tag{padding:.1rem .45rem;border-radius:.3rem;border:1px solid #777;white-space:nowrap}
+nav a{margin-right:1rem}.muted{color:#555}
+</style>
+</head>
+<body>
+<h1>Market moves: review queue</h1>
+<p class="muted">Each row is a sharp price move and whether public information was found before it. A label is a prompt for review, not a conclusion. Public trade data carries no trader identity.</p>
+<nav aria-label="Filter by label">
+  <a href="/">all</a>
+  {{range .Labels}}<a href="/?label={{.}}" {{if eq . $.Label}}aria-current="page"{{end}}>{{words (print .)}}</a>{{end}}
+</nav>
+<table>
+<thead><tr><th>Window start</th><th>Market</th><th>Move</th><th>Label</th><th>Status</th><th>Confidence</th><th>Public info lead</th></tr></thead>
+<tbody>
+{{range .Findings}}
+<tr>
+  <td>{{ts .Move.WindowStart}}</td>
+  <td><a href="/finding/{{.ID}}">{{.Ticker}}</a><br><span class="muted">{{.Title}}</span></td>
+  <td>{{cents .Move.PriceFrom}} → {{cents .Move.PriceTo}}<br><span class="muted">{{printf "%.0f" .Move.Contracts}} contracts</span></td>
+  <td><span class="tag">{{words (print .Label)}}</span></td>
+  <td>{{words (print .Status)}}</td>
+  <td>{{pct .Confidence}}</td>
+  <td>{{if .PublicInfoBefore}}{{mins .LeadTimeSeconds}}{{else}}—{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="7">No findings yet. Moves appear here once the detector sees a sharp price change.</td></tr>
+{{end}}
+</tbody>
+</table>
+</body>
+</html>

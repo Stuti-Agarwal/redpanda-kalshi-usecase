@@ -1,3 +1,52 @@
 # Consumes kalshi.findings and upserts into Postgres with a version guard so an older result never overwrites a newer one.
 # Timestamps are passed as ISO 8601 strings; all values go through args_mapping.
 # Records that cannot be mapped go to kalshi.dlq.
+
+input:
+  redpanda:
+    seed_brokers: ["${KAFKA_BROKERS:redpanda:9092}"]
+    topics: [kalshi.findings]
+    consumer_group: sink-findings
+
+pipeline:
+  processors:
+    # Anything that is not a finding fails here and is routed to the DLQ below.
+    - mapping: |
+        root = this
+        root.finding_id = this.finding_id.not_empty()
+        root.version = this.version.number()
+        root.move.window_start = this.move.window_start.ts_format("2006-01-02T15:04:05Z07:00", "UTC")
+        root.move.window_end = this.move.window_end.ts_format("2006-01-02T15:04:05Z07:00", "UTC")
+
+output:
+  switch:
+    cases:
+      - check: errored()
+        output:
+          redpanda:
+            seed_brokers: ["${KAFKA_BROKERS:redpanda:9092}"]
+            topic: kalshi.dlq
+            metadata:
+              include_patterns: ["^$"]
+      - output:
+          sql_raw:
+            driver: postgres
+            dsn: ${CONNECT_DATABASE_URL}
+            # Same version may overwrite itself (a redelivery, or a replay with a new prompt); an older one never wins.
+            query: |
+              INSERT INTO findings (finding_id, ticker, label, status, confidence, window_start, window_end,
+                                    input_hash, prompt_version, reason, version, payload, updated_at)
+              VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz, $8, $9, $10, $11, $12::jsonb, now())
+              ON CONFLICT (finding_id) DO UPDATE SET
+                ticker = EXCLUDED.ticker, label = EXCLUDED.label, status = EXCLUDED.status,
+                confidence = EXCLUDED.confidence, window_start = EXCLUDED.window_start, window_end = EXCLUDED.window_end,
+                input_hash = EXCLUDED.input_hash, prompt_version = EXCLUDED.prompt_version, reason = EXCLUDED.reason,
+                version = EXCLUDED.version, payload = EXCLUDED.payload, updated_at = now()
+              WHERE findings.version <= EXCLUDED.version
+            args_mapping: |
+              root = [
+                this.finding_id, this.ticker, this.label, this.status, this.confidence,
+                this.move.window_start, this.move.window_end,
+                this.input_hash, this.prompt_version, this.move.reason.or(""),
+                this.version, content().string()
+              ]

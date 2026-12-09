@@ -1,3 +1,19 @@
 # Shared resources for all streams: the cursor cache (sql cache on Postgres table connect_cursor) and the Kalshi rate limit (1 request per second).
 # Loaded with -r in streams mode.
 # Connection settings come from env.
+
+cache_resources:
+  - label: cursors
+    sql:
+      driver: postgres
+      dsn: ${CONNECT_DATABASE_URL}
+      table: connect_cursor
+      key_column: key
+      value_column: value
+      set_suffix: ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+
+rate_limit_resources:
+  - label: kalshi
+    local:
+      count: 1
+      interval: 1s

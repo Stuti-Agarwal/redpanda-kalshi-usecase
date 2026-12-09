@@ -3,3 +3,5 @@
 // Evidence for choosing LLM_MODEL; it does not choose.
 
 package main
+
+func main() {} // wired in the AI-code phase

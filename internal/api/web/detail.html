@@ -3,3 +3,41 @@
   Rendered with html/template; links are https only with rel=noopener noreferrer.
   States that public data has no trader identity.
 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Ticker}}: move review</title>
+<style>
+body{font:15px/1.45 system-ui,sans-serif;margin:2rem auto;max-width:50rem;padding:0 1rem;color:#1a1a1a}
+dt{font-weight:600;margin-top:.6rem}dd{margin:0}blockquote{margin:.3rem 0;padding-left:.8rem;border-left:3px solid #999}
+.tag{padding:.1rem .45rem;border-radius:.3rem;border:1px solid #777}.muted{color:#555}
+</style>
+</head>
+<body>
+<p><a href="/">← queue</a></p>
+<h1>{{.Ticker}}</h1>
+<p class="muted">{{.Title}}</p>
+<p><span class="tag">{{words (print .Label)}}</span> · {{words (print .Status)}} · confidence {{pct .Confidence}} · decided by {{.DecidedBy}}</p>
+<p>{{.Explanation}}</p>
+<dl>
+  <dt>Move</dt>
+  <dd>{{cents .Move.PriceFrom}} → {{cents .Move.PriceTo}} between {{ts .Move.WindowStart}} and {{ts .Move.WindowEnd}}; {{printf "%.0f" .Move.Contracts}} contracts in {{.Move.Trades}} trades (trailing-hour mean {{printf "%.0f" .Move.Baseline}} per window).</dd>
+  <dt>Public information before the move</dt>
+  <dd>{{if .PublicInfoBefore}}Yes, {{mins .LeadTimeSeconds}} before the window.{{else}}None found before the window.{{end}}
+      {{if not .EvidenceComplete}}<strong>An evidence source could not be read, so this finding is incomplete.</strong>{{end}}</dd>
+  <dt>Evidence cited ({{.Kind}})</dt>
+  <dd>
+    {{range .Evidence}}
+    <blockquote>
+      “{{.Quote}}”<br>
+      <span class="muted">{{ts .Time}} · {{.Source}}{{if https .URL}} · <a href="{{.URL}}" rel="noopener noreferrer">source</a>{{end}}</span>
+    </blockquote>
+    {{else}}None.{{end}}
+  </dd>
+  <dt>How this was produced</dt>
+  <dd class="muted">Model {{.Model}}, prompt {{.PromptVersion}}, {{.ModelCalls}} model call(s). The label comes from fixed rules over evidence timestamps; the model only selects and quotes evidence. Public trade data carries no trader identity, so this says whether public information precedes the price move and nothing about who traded.</dd>
+</dl>
+</body>
+</html>

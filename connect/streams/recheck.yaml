@@ -1,3 +1,36 @@
 # Every 5 minutes: select findings still labelled needs_review whose window ended 60+ minutes ago and that were not already rechecked.
 # Re-emit each stored move to kalshi.moves with reason=recheck so evidence published after the move can be seen.
 # Level-triggered: a missed run heals on the next one.
+
+input:
+  generate:
+    interval: ${RECHECK_INTERVAL:5m}
+    mapping: root = {}
+
+pipeline:
+  processors:
+    # The intervals are operator settings from env, not data, so they may sit in the SQL text.
+    - sql_raw:
+        driver: postgres
+        dsn: ${CONNECT_DATABASE_URL}
+        query: |
+          SELECT payload->>'move' AS move FROM findings
+          WHERE label = 'needs_review' AND reason <> 'recheck'
+            AND window_end < now() - interval '${RECHECK_AFTER:60 minutes}'
+            AND window_end > now() - interval '${RECHECK_UNTIL:6 hours}'
+          ORDER BY window_end LIMIT 100
+    - mapping: root = if this.length() == 0 { deleted() }
+    - unarchive:
+        format: json_array
+    # A rechecked finding carries reason=recheck, so it is never selected again: one second look, no loop.
+    - mapping: |
+        root = this.move.parse_json()
+        root.reason = "recheck"
+
+output:
+  redpanda:
+    seed_brokers: ["${KAFKA_BROKERS:redpanda:9092}"]
+    topic: kalshi.moves
+    key: ${! json("ticker") }
+    metadata:
+      include_patterns: ["^$"]

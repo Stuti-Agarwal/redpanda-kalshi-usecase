@@ -1,3 +1,32 @@
 # The filter and project mapping for one Kalshi trade, kept in its own file so the stream and the unit test use the same text.
 # Drops trades without id, ticker, time or numeric price; casts strings to numbers; sets the route metadata.
 # Starts from explicit fields, never a partial root assignment.
+
+# Kalshi sends every number as a string ("0.0600", "235.00").
+let price = this.yes_price_dollars.number().catch(null)
+let count = this.count_fp.number().catch(null)
+let time_ok = this.created_time.ts_unix().catch(null) != null
+let valid = this.trade_id.or("") != "" && this.ticker.or("") != "" && $time_ok &&
+  $price != null && $price >= 0 && $price <= 1 && $count != null && $count > 0
+
+# Filter: a trade we cannot price or place in time is useless to the detector.
+# Project: seven typed fields. created_time is already ISO 8601 and is kept as text.
+root = if !$valid { deleted() } else {
+  {
+    "trade_id": this.trade_id,
+    "ticker": this.ticker,
+    "price": $price,
+    "contracts": $count,
+    "taker_side": this.taker_outcome_side.or(""),
+    "is_block": this.is_block_trade.or(false),
+    "ts": this.created_time
+  }
+}
+
+# Route: block trades are negotiated off the book and multivariate combos are
+# priced off other markets, so neither is a price signal for one market.
+meta route = if this.is_block_trade.or(false) || this.ticker.or("").re_match(env("SKIP_TICKER_REGEX").or("^KXMVE")) {
+  "skipped"
+} else {
+  "watched"
+}

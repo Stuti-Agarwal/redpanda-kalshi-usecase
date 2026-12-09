@@ -1,3 +1,51 @@
 # Unit tests for the trade mapping in ingest_trades: string prices and counts become numbers, combos and block trades route to skipped, malformed trades are dropped.
 # Run with: connect test connect/tests.
 # Fails if a mapping drops or mis-casts a field.
+
+tests:
+  - name: a real trade is cast, projected and watched
+    target_mapping: ../mappings/trade.blobl
+    input_batch:
+      - content: '{"trade_id":"0727e231-9469-ab34-703e-a563b3c55726","ticker":"KXNFLFIRSTTD-26NOV02CHISEA-SEACKUPP10","count_fp":"235.00","yes_price_dollars":"0.0600","no_price_dollars":"0.9400","taker_outcome_side":"yes","taker_book_side":"bid","is_block_trade":false,"created_time":"2026-11-03T00:31:28.524386Z"}'
+    output_batches:
+      - - json_equals:
+            trade_id: 0727e231-9469-ab34-703e-a563b3c55726
+            ticker: KXNFLFIRSTTD-26NOV02CHISEA-SEACKUPP10
+            price: 0.06
+            contracts: 235
+            taker_side: "yes"
+            is_block: false
+            ts: "2026-11-03T00:31:28.524386Z"
+          metadata_equals:
+            route: watched
+
+  - name: a multivariate combo is routed to skipped
+    target_mapping: ../mappings/trade.blobl
+    input_batch:
+      - content: '{"trade_id":"a","ticker":"KXMVESPORTS-26DEC09-A1B2","count_fp":"10.00","yes_price_dollars":"0.0700","is_block_trade":false,"created_time":"2026-12-09T10:00:00Z"}'
+    output_batches:
+      - - metadata_equals:
+            route: skipped
+
+  - name: a block trade is routed to skipped
+    target_mapping: ../mappings/trade.blobl
+    input_batch:
+      - content: '{"trade_id":"b","ticker":"KXFEDDECISION-27JAN-H0","count_fp":"5000.00","yes_price_dollars":"0.4100","is_block_trade":true,"created_time":"2026-12-09T10:00:00Z"}'
+    output_batches:
+      - - metadata_equals:
+            route: skipped
+          json_contains:
+            is_block: true
+
+  - name: malformed trades are dropped
+    target_mapping: ../mappings/trade.blobl
+    input_batch:
+      - content: '{"trade_id":"no-price","ticker":"KXFEDDECISION-27JAN-H0","created_time":"2026-12-09T10:00:00Z"}'
+      - content: '{"trade_id":"bad-price","ticker":"KXFEDDECISION-27JAN-H0","count_fp":"1.00","yes_price_dollars":"abc","created_time":"2026-12-09T10:00:00Z"}'
+      - content: '{"trade_id":"price-over-1","ticker":"KXFEDDECISION-27JAN-H0","count_fp":"1.00","yes_price_dollars":"6.00","created_time":"2026-12-09T10:00:00Z"}'
+      - content: '{"trade_id":"no-time","ticker":"KXFEDDECISION-27JAN-H0","count_fp":"1.00","yes_price_dollars":"0.5000"}'
+      - content: '{"ticker":"KXFEDDECISION-27JAN-H0","count_fp":"1.00","yes_price_dollars":"0.5000","created_time":"2026-12-09T10:00:00Z"}'
+      - content: '{"trade_id":"ok","ticker":"KXFEDDECISION-27JAN-H0","count_fp":"1.00","yes_price_dollars":"0.5000","created_time":"2026-12-09T10:00:00Z"}'
+    output_batches:
+      - - json_contains:
+            trade_id: ok

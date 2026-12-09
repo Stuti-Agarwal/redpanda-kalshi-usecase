@@ -3,3 +3,5 @@
 // No business logic lives here.
 
 package main
+
+func main() {} // wired in the AI-code phase
