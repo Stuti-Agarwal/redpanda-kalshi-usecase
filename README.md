@@ -102,6 +102,29 @@ Repository layout:
 | Postgres is down when the sink writes | Connect retries; the findings stay in the compacted topic | No |
 | A finding record cannot be parsed by the sink | It goes to `kalshi.dlq` | No |
 
+## Checks that were run
+
+All against the stub source, on 9 December 2026, with a local `llama3.2` used only as a stand-in model for these checks (it is not a recommendation).
+
+| Check | Result |
+|---|---|
+| `go test -race ./...` | 10 packages pass |
+| Remove a guarded rule, expect a failing test (17 rules: quote check, incomplete-evidence rule, repair cap, forbidden words, delimiter neutralising, near-close stop, seen-skip, publish threshold, trade dedupe, volume multiple, commit after a failed produce, dead-letter during a model outage, model 404 treated as permanent, cross-host redirect, ticker validation, https-only links, limit cap) | Each one failed a named test |
+| `connect lint`, Connect mapping unit tests | Pass. Dropping the string-to-number cast fails the mapping test |
+| Clean `docker compose up` | All eight long-running services healthy; `topic-init` and `model-pull` exit 0 |
+| End to end | Trades → moves → findings → Postgres → API and page, with live NWS observations as evidence |
+| Model not there yet (worker pointed at the Ollama container while the model was still downloading) | The move waited in the topic: lag 1, DLQ 0. When the pull finished the backlog drained |
+| Model stopped for about three minutes while moves arrived | Worker stayed healthy, logged "model unavailable, holding the record", lag 1, DLQ unchanged. After restart: lag 0, the held move was explained |
+| `kill -9` on Connect for 25 s | 362 unique trades over 722 s, **0 missing**, 67 duplicates in the topic (ignored by the detector) |
+| Postgres stopped for 30 s | Connect logged "cursor read failed, skipping this tick" six times, then resumed: **0 missing** trades |
+| Detector restarted | Re-read the topic and emitted the same four moves again (`kalshi.moves` 4 → 8); the worker skipped all four (`kalshi.findings` unchanged) |
+| Sink version guard, by producing findings by hand | Stored version 0 → sent 5: overwritten. Sent 2: **ignored**. Sent 5 again: overwritten |
+| Unparseable record on `kalshi.findings` | Landed in `kalshi.dlq`; the table was untouched |
+| Recheck (interval shortened to 20 s, age to 1 minute) | A `needs_review` finding was re-emitted once with `reason: recheck`, re-explained at a higher version, and not picked up again |
+| `make replay-dlq` command | Copied the DLQ record back to `kalshi.moves` |
+
+One thing these runs showed about model quality: the stand-in model marked a 51.1°F reading as supporting moves in **both** directions on a ">52°F" market. The quote check passed, because the quote is real. Whether a piece of evidence actually bears on the move is still the model's judgement, which is why the model choice matters and why every label is a prompt for review.
+
 ## What is not verified
 
 - **The live Kalshi API.** Blocked on the build network. Field names, the `min_ts` and `cursor` parameters and newest-first ordering are taken from recorded samples and the public docs.

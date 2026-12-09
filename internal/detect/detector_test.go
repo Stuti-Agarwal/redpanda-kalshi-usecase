@@ -43,7 +43,7 @@ func TestJumpWithVolumeEmitsExactlyOneMove(t *testing.T) {
 		t.Fatalf("calm hour emitted %v", got)
 	}
 	jump := t0.Add(time.Hour)
-	moves := feed(d, "A", jump, 10, 0.61, 50)                           // 500 contracts, 10x the baseline, +0.49
+	moves := feed(d, "A", jump, 10, 0.61, 50)                                 // 500 contracts, 10x the baseline, +0.49
 	moves = append(moves, feed(d, "A", jump.Add(cfg.Window), 5, 0.61, 10)...) // next window closes the jump
 	if len(moves) != 1 {
 		t.Fatalf("want exactly one move, got %d: %+v", len(moves), moves)
@@ -60,7 +60,7 @@ func TestJumpWithVolumeEmitsExactlyOneMove(t *testing.T) {
 func TestNoMove(t *testing.T) {
 	jump := t0.Add(time.Hour)
 	cases := map[string]func(d *Detector) []market.Move{
-		"jump without enough contracts": func(d *Detector) []market.Move { return feed(d, "A", jump, 10, 0.61, 19) },   // 190 < 200
+		"jump without enough contracts":    func(d *Detector) []market.Move { return feed(d, "A", jump, 10, 0.61, 19) }, // 190 < 200
 		"price change under the threshold": func(d *Detector) []market.Move { return feed(d, "A", jump, 10, 0.26, 50) }, // +0.14
 		"slow drift": func(d *Detector) []market.Move {
 			var out []market.Move

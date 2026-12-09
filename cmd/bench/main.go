@@ -44,7 +44,7 @@ type benchCase struct {
 type fixed struct{ c benchCase }
 
 func (f fixed) Market(context.Context, string) (market.Market, error) { return f.c.Market, nil }
-func (f fixed) HasWeather(market.Market) bool                          { return true }
+func (f fixed) HasWeather(market.Market) bool                         { return true }
 func (f fixed) Fetch(context.Context, market.Kind, market.Market, string, time.Time, time.Time) ([]market.Item, error) {
 	return f.c.Items, nil
 }
@@ -116,8 +116,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 				o.Now = func() time.Time { return c.Move.WindowEnd.Add(2 * time.Hour) }
 				before := t.calls
 				fd, _, err := explain.New(explain.Deps{LLM: t, Verifier: t, Markets: f, Evidence: f, Seen: f}, o).Run(ctx, c.Move, 0)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				if err != nil {
-					return fmt.Errorf("%s on %s: %w", name, c.Name, err)
+					// A timeout or a refused call is a result too: record it and go on to the next case.
+					fmt.Fprintf(os.Stderr, "bench: %s on %q: %v\n", name, c.Name, err)
+					labels = append(labels, "ERROR")
+					continue
 				}
 				labels = append(labels, string(fd.Label))
 				if fd.Status != market.ExtractionFailed {

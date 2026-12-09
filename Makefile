@@ -18,6 +18,7 @@ test:
 	go test -race ./...
 
 lint:
+	test -z "$$(gofmt -l .)"
 	go vet ./...
 	$(CONNECT) lint -r resources.yaml streams/ingest_trades.yaml streams/sink_findings.yaml streams/recheck.yaml
 	$(CONNECT) test tests/ingest_trades_test.yaml
@@ -28,4 +29,4 @@ bench:
 
 # Copies every dead-lettered move back to kalshi.moves. Safe to repeat: findings are idempotent.
 replay-dlq:
-	docker compose exec redpanda sh -c 'rpk topic consume kalshi.dlq -o start:end -f "%k\t%v\n" | rpk topic produce kalshi.moves -f "%k\t%v\n"'
+	docker compose exec redpanda sh -c 'rpk topic consume kalshi.dlq -o :end -f "%k\t%v\n" | rpk topic produce kalshi.moves -f "%k\t%v\n"'

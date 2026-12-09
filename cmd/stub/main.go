@@ -143,7 +143,7 @@ func (s script) trades(from, to time.Time) []map[string]any {
 			add(sec, combo, 0.07, "10.00", false)
 		}
 		if sec%60 == 0 {
-			add(sec, fed, 0.41, "5000.00", true) // a block trade: routed to skipped
+			add(sec, fed, 0.41, "5000.00", true)                                                     // a block trade: routed to skipped
 			out = append(out, map[string]any{"trade_id": fmt.Sprintf("bad-%d", sec), "ticker": fed}) // malformed: dropped
 		}
 	}

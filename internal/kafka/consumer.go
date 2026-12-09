@@ -115,7 +115,10 @@ func (c *Consumer) process(ctx context.Context, rec *kgo.Record) error {
 		case ctx.Err() != nil:
 			return nil
 		case err != nil && c.paused() && !retry.IsPermanent(err):
-			continue // the model went down mid-record: wait and try this record again, do not dead-letter it
+			// The model went down mid-record: wait and try this record again, do not dead-letter it.
+			c.log.Warn("model unavailable, holding the record until it answers", "topic", rec.Topic,
+				"partition", rec.Partition, "offset", rec.Offset, "err", err)
+			continue
 		case err != nil:
 			c.log.Error("record failed, dead-lettering", "topic", rec.Topic, "partition", rec.Partition,
 				"offset", rec.Offset, "attempts", attempts, "err", err)

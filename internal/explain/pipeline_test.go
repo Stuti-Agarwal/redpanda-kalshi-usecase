@@ -45,13 +45,17 @@ type fakeWorld struct {
 	gotQuery   string
 }
 
-func (w *fakeWorld) Market(context.Context, string) (market.Market, error) { return w.market, w.marketErr }
-func (w *fakeWorld) HasWeather(market.Market) bool                          { return w.hasWeather }
+func (w *fakeWorld) Market(context.Context, string) (market.Market, error) {
+	return w.market, w.marketErr
+}
+func (w *fakeWorld) HasWeather(market.Market) bool { return w.hasWeather }
 func (w *fakeWorld) Fetch(_ context.Context, k market.Kind, _ market.Market, q string, _, _ time.Time) ([]market.Item, error) {
 	w.gotKind, w.gotQuery = k, q
 	return w.items, w.fetchErr
 }
-func (w *fakeWorld) Seen(_ context.Context, _, hash, _ string) (bool, error) { return w.seen[hash], nil }
+func (w *fakeWorld) Seen(_ context.Context, _, hash, _ string) (bool, error) {
+	return w.seen[hash], nil
+}
 
 const (
 	routeWeather = `{"kind":"weather","query":"nyc temperature","confidence":0.9}`

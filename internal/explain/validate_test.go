@@ -45,11 +45,11 @@ func TestValidateKeepsVerifiedCitations(t *testing.T) {
 
 func TestValidateDropsWhatItCannotVerify(t *testing.T) {
 	cases := map[string]string{
-		"invented quote":  `{"id":"E1","quote":"temperature reached 60°F","supports":"yes"}`,
-		"quote from E2":   `{"id":"E1","quote":"a warm front","supports":"yes"}`,
-		"empty quote":     `{"id":"E1","quote":"  ","supports":"yes"}`,
-		"unknown id":      `{"id":"E9","quote":"observed temperature","supports":"yes"}`,
-		"bad enum":        `{"id":"E1","quote":"observed temperature","supports":"maybe"}`,
+		"invented quote": `{"id":"E1","quote":"temperature reached 60°F","supports":"yes"}`,
+		"quote from E2":  `{"id":"E1","quote":"a warm front","supports":"yes"}`,
+		"empty quote":    `{"id":"E1","quote":"  ","supports":"yes"}`,
+		"unknown id":     `{"id":"E9","quote":"observed temperature","supports":"yes"}`,
+		"bad enum":       `{"id":"E1","quote":"observed temperature","supports":"maybe"}`,
 	}
 	for name, cite := range cases {
 		ext, errs := Validate(parse(t, `{"relevant":[`+cite+`,{"id":"E2","quote":"earlier than expected","supports":"yes"}],"summary":"ok","confidence":0.9}`), testItems)
