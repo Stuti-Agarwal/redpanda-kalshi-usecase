@@ -1,6 +1,6 @@
 // At-least-once group consumer: one goroutine per partition, handler under the retry policy, outputs produced and acked before the offset is committed.
 // A record that still fails goes to the DLQ topic; while paused nothing is polled.
-// Commits finished work on revoke and shutdown.
+// On shutdown the in-flight record is abandoned uncommitted and delivered again after restart.
 
 package kafka
 
@@ -45,8 +45,8 @@ func NewConsumer(cl client, h Handler, dlqTopic string, p retry.Policy, paused f
 }
 
 // Run polls until ctx ends. It returns nil on a clean stop and an error when a
-// produce or commit fails for good: the process should exit and be restarted,
-// and the uncommitted records are delivered again.
+// produce fails for good: the process should exit and be restarted, and the
+// uncommitted records are delivered again.
 func (c *Consumer) Run(ctx context.Context) error {
 	for {
 		if !c.waitUnpaused(ctx) {
@@ -129,7 +129,10 @@ func (c *Consumer) process(ctx context.Context, rec *kgo.Record) error {
 		// Only now is the work durable, so only now may the offset move.
 		// shortcut: one commit per record, batch commits per poll if moves ever arrive faster than the model answers.
 		if err := c.cl.CommitRecords(ctx, rec); err != nil {
-			return fmt.Errorf("commit %s/%d@%d: %w", rec.Topic, rec.Partition, rec.Offset, err)
+			// Not fatal: the finding is already durable. A failed commit (for example during a
+			// rebalance) only means this record is delivered again, and the result is idempotent.
+			c.log.Warn("commit failed, record will be redelivered", "topic", rec.Topic,
+				"partition", rec.Partition, "offset", rec.Offset, "err", err)
 		}
 		c.OnResult(result)
 		return nil

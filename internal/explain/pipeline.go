@@ -3,3 +3,185 @@
 // Pure orchestration over the ports.
 
 package explain
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/config"
+	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/market"
+)
+
+const (
+	maxItems        = 30
+	weatherLookback = 6 * time.Hour
+	newsLookback    = 24 * time.Hour
+)
+
+type Deps struct {
+	LLM      LLM
+	Verifier LLM // second opinion for the middle band; may be the same model
+	Markets  Markets
+	Evidence Evidence
+	Seen     Seen
+}
+
+type Options struct {
+	Thresholds config.Thresholds
+	Weights    config.Weights
+	NearClose  time.Duration
+	Model      string           // recorded on the finding
+	Now        func() time.Time // injected so tests control time
+}
+
+type Pipeline struct {
+	d Deps
+	o Options
+}
+
+func New(d Deps, o Options) *Pipeline { return &Pipeline{d: d, o: o} }
+
+// Run explains one move. skip is true when this exact input was already explained.
+// A returned error is an infrastructure failure and nothing should be published.
+func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f market.Finding, skip bool, err error) {
+	hash := mv.InputHash()
+	seen, err := p.d.Seen.Seen(ctx, mv.ID, hash, PromptVersion)
+	if err != nil {
+		return f, false, fmt.Errorf("seen-check: %w", err)
+	}
+	if seen {
+		return f, true, nil // a detector replay or a redelivery: no model calls
+	}
+
+	// Enrichment 1: the market's rules. The trade feed has only ticker, price and size.
+	m, err := p.d.Markets.Market(ctx, mv.Ticker)
+	if err != nil {
+		return f, false, err
+	}
+	f = market.Finding{
+		ID: mv.ID, Ticker: mv.Ticker, Title: Sanitize(m.Title, maxTitle), Move: mv,
+		Label: market.NeedsReview, Status: market.Review, DecidedBy: "rules", Evidence: []market.Citation{},
+		Model: p.o.Model, PromptVersion: PromptVersion, InputHash: hash, Version: version, CreatedAt: p.o.Now().UTC(),
+	}
+
+	// Prices converge on the outcome as a market closes; that needs no explanation and no model.
+	if !m.CloseTime.IsZero() && !mv.WindowEnd.Before(m.CloseTime.Add(-p.o.NearClose)) {
+		f.Label, f.Status, f.Confidence, f.EvidenceComplete = market.Expected, market.Published, 1, true
+		f.Explanation = fmt.Sprintf("The move ended within %s of the market's close, when prices converge on the outcome.", p.o.NearClose)
+		return f, false, nil
+	}
+
+	// Step 1: route.
+	kind, query, calls, err := p.route(ctx, m)
+	f.ModelCalls = calls
+	if err != nil {
+		return f, false, err
+	}
+	if kind == market.Weather && !p.d.Evidence.HasWeather(m) {
+		kind = market.News // we only know stations for some series
+	}
+	f.Kind = kind
+	if kind == market.None {
+		f.EvidenceComplete = true
+		f.Explanation = "No public evidence source applies to this market, so the move was not checked against one."
+		return f, false, nil
+	}
+
+	// Enrichment 2: timestamped public information around the move.
+	lookback := newsLookback
+	if kind == market.Weather {
+		lookback = weatherLookback
+	}
+	items, ferr := p.d.Evidence.Fetch(ctx, kind, m, query, mv.WindowStart.Add(-lookback), p.o.Now())
+	if ctx.Err() != nil {
+		return f, false, ctx.Err()
+	}
+	// Evidence is best-effort: a failed source lowers confidence and blocks "unexplained", it does not fail the move.
+	f.EvidenceComplete = ferr == nil
+	items = prepare(items)
+	if len(items) == 0 {
+		f.Explanation = "No public evidence was found for this market around the move."
+		if ferr != nil {
+			f.Explanation = "The evidence source could not be read, so the move could not be checked."
+		}
+		return f, false, nil
+	}
+
+	// Step 2: extract, with the repair loop.
+	ext, n, err := p.extract(ctx, p.d.LLM, mv, m, items, false)
+	f.ModelCalls += n
+	if errors.Is(err, ErrInvalidOutput) {
+		f.Status = market.ExtractionFailed
+		f.Explanation = "The model did not return usable output for this move."
+		return f, false, nil
+	}
+	if err != nil {
+		return f, false, err
+	}
+
+	// Step 3: decide by rule, on our timestamps.
+	tol := tolerance(kind)
+	dec := Decide(mv, ext.Supporting, f.EvidenceComplete, tol)
+	f.Label, f.Evidence = dec.Label, ext.Supporting
+	if f.Evidence == nil {
+		f.Evidence = []market.Citation{}
+	}
+	f.PublicInfoBefore, f.LeadTimeSeconds = dec.Before, int64(dec.Lead/time.Second)
+	f.DecidedBy = "model+rules"
+	f.Explanation = ext.Summary
+	if f.Explanation == "" {
+		f.Explanation = ruleSummary(dec)
+	}
+	if dec.Label == market.NeedsReview {
+		return f, false, nil // nothing to be confident about
+	}
+
+	// Step 4: confidence, then branch.
+	f.Confidence = Score(Inputs{Coverage: ext.Coverage(), Model: ext.Confidence, Complete: f.EvidenceComplete, Margin: dec.Margin}, p.o.Weights)
+	switch Branch(f.Confidence, p.o.Thresholds) {
+	case ActPublish:
+		f.Status = market.Published
+	case ActVerify:
+		// A second extraction over the same evidence in reverse order must reach the same label.
+		// It catches unstable output, not a systematic error shared by both passes.
+		ext2, n2, err := p.extract(ctx, p.d.Verifier, mv, m, items, true)
+		f.ModelCalls += n2
+		if err != nil && !errors.Is(err, ErrInvalidOutput) {
+			return f, false, err
+		}
+		if err == nil && Decide(mv, ext2.Supporting, f.EvidenceComplete, tol).Label == dec.Label {
+			f.Status = market.Published
+		}
+	}
+	return f, false, nil
+}
+
+// prepare sanitises evidence text once, so the prompt and the quote check see the same characters,
+// and gives each item the id the model must cite.
+func prepare(items []market.Item) []market.Item {
+	if len(items) > maxItems {
+		items = items[len(items)-maxItems:]
+	}
+	out := make([]market.Item, 0, len(items))
+	for _, it := range items {
+		if it.Text = Sanitize(it.Text, maxItemText); it.Text == "" {
+			continue
+		}
+		it.ID = fmt.Sprintf("E%d", len(out)+1)
+		out = append(out, it)
+	}
+	return out
+}
+
+// ruleSummary is the neutral sentence used when the model's summary was unusable.
+func ruleSummary(d Decision) string {
+	switch d.Label {
+	case market.Explained:
+		return "Public information consistent with the move was published before it."
+	case market.Unexplained:
+		return "Public information consistent with the move was found only after it. This needs review."
+	}
+	return "No public information consistent with the move was found. This needs review."
+}

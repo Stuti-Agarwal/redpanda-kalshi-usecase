@@ -8,6 +8,8 @@ input:
     mapping: 'root = {"trades": [], "cursor": "", "pages": 0}'
 
 pipeline:
+  # One tick at a time: two ticks in parallel would read the same cursor and fetch the same pages twice.
+  threads: 1
   processors:
     # 1. Where did we get to? A miss (first start) is not an error: begin a few minutes back.
     - branch:

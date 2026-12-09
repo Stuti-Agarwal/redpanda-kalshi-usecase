@@ -3,3 +3,51 @@
 // Timestamps are the ones recorded at fetch time.
 
 package explain
+
+import (
+	"time"
+
+	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/market"
+)
+
+type Decision struct {
+	Label  market.Label
+	Before bool          // public information existed before the move
+	Lead   time.Duration // window start minus the latest earlier evidence; 0 unless Before
+	Margin time.Duration // distance between the deciding evidence and the window start
+}
+
+// tolerance is how far after the window start evidence still counts as "before".
+// GDELT stamps articles in 15-minute steps; a weather observation carries its own time.
+func tolerance(kind market.Kind) time.Duration {
+	if kind == market.News {
+		return 15 * time.Minute
+	}
+	return 0
+}
+
+// Decide applies the rule to verified, supporting citations only.
+func Decide(mv market.Move, cites []market.Citation, complete bool, tol time.Duration) Decision {
+	cut := mv.WindowStart.Add(tol)
+	var latestBefore, earliestAfter time.Time
+	for _, c := range cites {
+		if !c.Time.After(cut) {
+			if c.Time.After(latestBefore) {
+				latestBefore = c.Time
+			}
+		} else if earliestAfter.IsZero() || c.Time.Before(earliestAfter) {
+			earliestAfter = c.Time
+		}
+	}
+	switch {
+	case !latestBefore.IsZero():
+		lead := max(mv.WindowStart.Sub(latestBefore), 0)
+		return Decision{Label: market.Explained, Before: true, Lead: lead, Margin: cut.Sub(latestBefore)}
+	case !earliestAfter.IsZero() && complete:
+		// The interesting case: the price moved first and the public information came later.
+		return Decision{Label: market.Unexplained, Margin: earliestAfter.Sub(cut)}
+	default:
+		// No evidence, or a source failed: absence of evidence is not evidence of anything.
+		return Decision{Label: market.NeedsReview}
+	}
+}
