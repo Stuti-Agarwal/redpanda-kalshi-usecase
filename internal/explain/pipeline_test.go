@@ -3,3 +3,273 @@
 // No network.
 
 package explain
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/market"
+)
+
+// fakeLLM replies from a script, in order, and records every prompt it was sent.
+type fakeLLM struct {
+	replies []string
+	err     error
+	users   []string
+}
+
+func (f *fakeLLM) Complete(_ context.Context, _, user string, _ []byte) (string, error) {
+	f.users = append(f.users, user)
+	if f.err != nil {
+		return "", f.err
+	}
+	if len(f.replies) == 0 {
+		return "", errors.New("fakeLLM: script exhausted: the pipeline made a call the test did not expect")
+	}
+	r := f.replies[0]
+	f.replies = f.replies[1:]
+	return r, nil
+}
+
+type fakeWorld struct {
+	market     market.Market
+	marketErr  error
+	items      []market.Item
+	fetchErr   error
+	hasWeather bool
+	seen       map[string]bool // input hashes already stored
+	gotKind    market.Kind
+	gotQuery   string
+}
+
+func (w *fakeWorld) Market(context.Context, string) (market.Market, error) { return w.market, w.marketErr }
+func (w *fakeWorld) HasWeather(market.Market) bool                          { return w.hasWeather }
+func (w *fakeWorld) Fetch(_ context.Context, k market.Kind, _ market.Market, q string, _, _ time.Time) ([]market.Item, error) {
+	w.gotKind, w.gotQuery = k, q
+	return w.items, w.fetchErr
+}
+func (w *fakeWorld) Seen(_ context.Context, _, hash, _ string) (bool, error) { return w.seen[hash], nil }
+
+const (
+	routeWeather = `{"kind":"weather","query":"nyc temperature","confidence":0.9}`
+	citeBefore   = `{"relevant":[{"id":"E1","quote":"observed temperature 53.1°F","supports":"yes"}],"summary":"A reading above 52°F was observed before the move.","confidence":0.9}`
+	citeAfter    = `{"relevant":[{"id":"E2","quote":"observed temperature 54.0°F","supports":"yes"}],"summary":"A reading above 52°F was observed after the move.","confidence":0.9}`
+)
+
+func world() *fakeWorld {
+	return &fakeWorld{
+		hasWeather: true,
+		market: market.Market{Ticker: testMv.Ticker, Title: "Will the high temp in NYC be >52°?", Rules: "Resolves Yes if the maximum temperature is greater than 52° fahrenheit.",
+			CloseTime: ws.Add(10 * time.Hour), Series: "KXHIGHNY"},
+		items: []market.Item{
+			{Source: "api.weather.gov KNYC", Time: ws.Add(-9 * time.Minute), Text: "Station KNYC observed temperature 53.1°F (11.7°C). Clear."},
+			{Source: "api.weather.gov KNYC", Time: ws.Add(51 * time.Minute), Text: "Station KNYC observed temperature 54.0°F (12.2°C). Clear."},
+		},
+	}
+}
+
+func run(t *testing.T, w *fakeWorld, main, verifier *fakeLLM, mv market.Move) (market.Finding, bool, error) {
+	t.Helper()
+	if verifier == nil {
+		verifier = &fakeLLM{}
+	}
+	p := New(Deps{LLM: main, Verifier: verifier, Markets: w, Evidence: w, Seen: w},
+		Options{Thresholds: thresh, Weights: weights, NearClose: 10 * time.Minute, Model: "test-model", Now: func() time.Time { return ws.Add(2 * time.Hour) }})
+	return p.Run(context.Background(), mv, 42)
+}
+
+func TestHappyPathPublishesExplained(t *testing.T) {
+	llm := &fakeLLM{replies: []string{routeWeather, citeBefore}}
+	f, skip, err := run(t, world(), llm, nil, testMv)
+	if err != nil || skip {
+		t.Fatal(err, skip)
+	}
+	if f.Label != market.Explained || f.Status != market.Published || !f.PublicInfoBefore || f.LeadTimeSeconds != 540 {
+		t.Fatalf("%+v", f)
+	}
+	if f.ModelCalls != 2 || f.Version != 42 || f.ID != testMv.ID || f.Kind != market.Weather || f.DecidedBy != "model+rules" ||
+		f.PromptVersion != PromptVersion || f.InputHash != testMv.InputHash() || f.Model != "test-model" || len(f.Evidence) != 1 {
+		t.Fatalf("%+v", f)
+	}
+	if f.Confidence < thresh.Publish {
+		t.Fatalf("confidence %.2f", f.Confidence)
+	}
+}
+
+func TestEvidenceOnlyAfterIsUnexplained(t *testing.T) {
+	f, _, err := run(t, world(), &fakeLLM{replies: []string{routeWeather, citeAfter}}, nil, testMv)
+	if err != nil || f.Label != market.Unexplained || f.PublicInfoBefore || f.Status != market.Published {
+		t.Fatalf("%+v %v", f, err)
+	}
+	// The same evidence with a failed source must not be called unexplained.
+	w := world()
+	w.fetchErr = errors.New("source down")
+	f, _, err = run(t, w, &fakeLLM{replies: []string{routeWeather, citeAfter}}, nil, testMv)
+	if err != nil || f.Label != market.NeedsReview || f.Status != market.Review || f.EvidenceComplete {
+		t.Fatalf("incomplete evidence: %+v %v", f, err)
+	}
+}
+
+func TestRepairThenSuccess(t *testing.T) {
+	llm := &fakeLLM{replies: []string{routeWeather,
+		"Here you go: the temperature rose.", // no JSON
+		`{"relevant":[{"id":"E1","quote":"it was 99°F","supports":"yes"}],"summary":"ok","confidence":0.9}`, // invented quote
+		citeBefore}}
+	f, _, err := run(t, world(), llm, nil, testMv)
+	if err != nil || f.Label != market.Explained || f.ModelCalls != 4 {
+		t.Fatalf("%+v %v", f, err)
+	}
+	// Each retry tells the model what was wrong.
+	if !strings.Contains(llm.users[2], "no JSON object") || !strings.Contains(llm.users[3], "not text copied from E1") {
+		t.Fatalf("repair prompts:\n%s\n---\n%s", llm.users[2], llm.users[3])
+	}
+}
+
+func TestRepairStopsAfterTwoRetries(t *testing.T) {
+	llm := &fakeLLM{replies: []string{routeWeather, "nope", "still nope", "nope again", citeBefore}}
+	f, _, err := run(t, world(), llm, nil, testMv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Status != market.ExtractionFailed || f.Label != market.NeedsReview || f.ModelCalls != 4 || f.DecidedBy != "rules" {
+		t.Fatalf("%+v", f)
+	}
+	if len(llm.replies) != 1 {
+		t.Fatalf("the loop made %d extract calls, want 3", 4-len(llm.replies))
+	}
+}
+
+func TestAccusingSummaryIsReplaced(t *testing.T) {
+	bad := `{"relevant":[{"id":"E1","quote":"observed temperature 53.1°F","supports":"yes"}],"summary":"Insider trading and manipulation are likely.","confidence":0.9}`
+	f, _, err := run(t, world(), &fakeLLM{replies: []string{routeWeather, bad, bad, bad}}, nil, testMv)
+	if err != nil || f.Label != market.Explained {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if forbidden(f.Explanation) || f.Explanation == "" {
+		t.Fatalf("explanation %q", f.Explanation)
+	}
+}
+
+func TestMiddleBandVerifies(t *testing.T) {
+	// One verified and one invented quote: coverage 0.5, score 0.4*0.5+0.2*0.9+0.2+0.2 = 0.78.
+	half := `{"relevant":[{"id":"E1","quote":"observed temperature 53.1°F","supports":"yes"},{"id":"E2","quote":"made up","supports":"yes"}],"summary":"A reading above 52°F was observed.","confidence":0.9}`
+	extract := []string{routeWeather, half, half, half}
+
+	agree := &fakeLLM{replies: []string{citeBefore}}
+	f, _, err := run(t, world(), &fakeLLM{replies: extract}, agree, testMv)
+	if err != nil || f.Status != market.Published || f.Label != market.Explained || f.ModelCalls != 5 {
+		t.Fatalf("agree: %+v %v", f, err)
+	}
+	if f.Confidence >= thresh.Publish || f.Confidence < thresh.Verify {
+		t.Fatalf("this case must sit in the verify band, got %.2f", f.Confidence)
+	}
+	// The verify pass sees the evidence in the opposite order.
+	if u := agree.users[0]; strings.Index(u, "[E2]") > strings.Index(u, "[E1]") {
+		t.Fatal("verify pass did not reverse the evidence")
+	}
+
+	disagree := &fakeLLM{replies: []string{citeAfter}}
+	f, _, err = run(t, world(), &fakeLLM{replies: extract}, disagree, testMv)
+	if err != nil || f.Status != market.Review || f.Label != market.Explained {
+		t.Fatalf("disagree: %+v %v", f, err)
+	}
+
+	garbage := &fakeLLM{replies: []string{"x", "y", "z"}}
+	f, _, err = run(t, world(), &fakeLLM{replies: extract}, garbage, testMv)
+	if err != nil || f.Status != market.Review {
+		t.Fatalf("verifier garbage: %+v %v", f, err)
+	}
+}
+
+func TestLowConfidenceGoesToReviewWithoutVerify(t *testing.T) {
+	// Coverage 1/3, model 0.1, source failed, evidence before: 0.4/3 + 0.02 + 0 + 0.2 = 0.35.
+	low := `{"relevant":[{"id":"E1","quote":"observed temperature 53.1°F","supports":"yes"},{"id":"E2","quote":"made up","supports":"yes"},{"id":"E7","quote":"x","supports":"yes"}],"summary":"ok","confidence":0.1}`
+	w := world()
+	w.fetchErr = errors.New("partial")
+	f, _, err := run(t, w, &fakeLLM{replies: []string{routeWeather, low, low, low}}, &fakeLLM{}, testMv)
+	if err != nil || f.Status != market.Review || f.Label != market.Explained || f.Confidence >= thresh.Verify {
+		t.Fatalf("%+v %v", f, err)
+	}
+}
+
+func TestEarlyStopsMakeNoExtraModelCalls(t *testing.T) {
+	// Already explained: zero calls, skip.
+	w := world()
+	w.seen = map[string]bool{testMv.InputHash(): true}
+	if _, skip, err := run(t, w, &fakeLLM{}, nil, testMv); err != nil || !skip {
+		t.Fatalf("seen: skip=%v err=%v", skip, err)
+	}
+	// Already rechecked: a detector replay of the fresh move is skipped too.
+	re := testMv
+	re.Reason = "recheck"
+	w = world()
+	w.seen = map[string]bool{re.InputHash(): true}
+	if _, skip, err := run(t, w, &fakeLLM{}, nil, testMv); err != nil || !skip {
+		t.Fatalf("replay after recheck: skip=%v err=%v", skip, err)
+	}
+	// But the recheck itself runs when only the first finding is stored.
+	w = world()
+	w.seen = map[string]bool{testMv.InputHash(): true}
+	if f, skip, err := run(t, w, &fakeLLM{replies: []string{routeWeather, citeBefore}}, nil, re); err != nil || skip || f.Move.Reason != "recheck" {
+		t.Fatalf("recheck: %+v skip=%v err=%v", f, skip, err)
+	}
+
+	// Close to market close: zero calls (the empty script fails the test on any call).
+	w = world()
+	w.market.CloseTime = testMv.WindowEnd.Add(5 * time.Minute)
+	f, _, err := run(t, w, &fakeLLM{}, nil, testMv)
+	if err != nil || f.Label != market.Expected || f.Status != market.Published || f.ModelCalls != 0 || f.DecidedBy != "rules" {
+		t.Fatalf("near close: %+v %v", f, err)
+	}
+
+	// Route says none: exactly one call.
+	f, _, err = run(t, world(), &fakeLLM{replies: []string{`{"kind":"none","query":"","confidence":0.8}`}}, nil, testMv)
+	if err != nil || f.Label != market.NeedsReview || f.ModelCalls != 1 || f.Kind != market.None {
+		t.Fatalf("none: %+v %v", f, err)
+	}
+
+	// No evidence found: the extract call is not made.
+	w = world()
+	w.items = nil
+	f, _, err = run(t, w, &fakeLLM{replies: []string{routeWeather}}, nil, testMv)
+	if err != nil || f.Label != market.NeedsReview || f.ModelCalls != 1 {
+		t.Fatalf("no evidence: %+v %v", f, err)
+	}
+}
+
+func TestRouteFallbackAndStationFallback(t *testing.T) {
+	// Garbage twice: default to news with the title as the query.
+	w := world()
+	_, _, err := run(t, w, &fakeLLM{replies: []string{"???", `{"kind":"sports","query":"x"}`, citeBefore}}, nil, testMv)
+	if err != nil || w.gotKind != market.News || w.gotQuery != w.market.Title {
+		t.Fatalf("fallback: kind=%s query=%q err=%v", w.gotKind, w.gotQuery, err)
+	}
+	// Enum is normalised.
+	w = world()
+	run(t, w, &fakeLLM{replies: []string{`{"kind":" Weather ","query":"q"}`, citeBefore}}, nil, testMv)
+	if w.gotKind != market.Weather {
+		t.Fatalf("kind %s", w.gotKind)
+	}
+	// Weather without a known station becomes news.
+	w = world()
+	w.hasWeather = false
+	run(t, w, &fakeLLM{replies: []string{routeWeather, citeBefore}}, nil, testMv)
+	if w.gotKind != market.News || w.gotQuery != "nyc temperature" {
+		t.Fatalf("station fallback: %s %q", w.gotKind, w.gotQuery)
+	}
+}
+
+func TestInfrastructureErrorsAreReturnedNotPublished(t *testing.T) {
+	down := errors.New("connection refused")
+	if _, _, err := run(t, world(), &fakeLLM{err: down}, nil, testMv); !errors.Is(err, down) {
+		t.Fatalf("model down on route: %v", err)
+	}
+	w := world()
+	w.marketErr = down
+	if _, _, err := run(t, w, &fakeLLM{}, nil, testMv); !errors.Is(err, down) {
+		t.Fatalf("market lookup: %v", err)
+	}
+}

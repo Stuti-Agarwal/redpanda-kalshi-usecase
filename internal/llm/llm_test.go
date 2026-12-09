@@ -3,3 +3,122 @@
 // No real model.
 
 package llm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/config"
+	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/retry"
+)
+
+func TestCompleteSendsTheRequestAndReturnsContent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		json.NewDecoder(r.Body).Decode(&req)
+		msgs := req["messages"].([]any)
+		rf := req["response_format"].(map[string]any)
+		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer k" || req["model"] != "m" ||
+			req["temperature"] != 0.0 || req["stream"] != false || len(msgs) != 2 || rf["type"] != "json_schema" {
+			t.Errorf("request: %s %v", r.URL.Path, req)
+		}
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"{\"kind\":\"news\"}"}}]}`)
+	}))
+	defer srv.Close()
+	c := New(config.LLM{BaseURL: srv.URL + "/v1/", Model: "m", APIKey: "k"}, srv.Client(), nil)
+	out, err := c.Complete(context.Background(), "sys", "user", []byte(`{"type":"object"}`))
+	if err != nil || out != `{"kind":"news"}` {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
+func TestStatusClassing(t *testing.T) {
+	status := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		fmt.Fprint(w, `{"error":"the prompt was: SECRET PROMPT TEXT"}`)
+	}))
+	defer srv.Close()
+	b := NewBreaker(100, time.Minute)
+	c := New(config.LLM{BaseURL: srv.URL, Model: "m"}, srv.Client(), b)
+	// 400 and 422 are our fault for this record. Everything else (including a model that is not
+	// pulled yet, 404, or a wrong key, 401) must pause the worker, not dead-letter the move.
+	for code, permanent := range map[int]bool{400: true, 422: true, 401: false, 404: false, 429: false, 500: false, 503: false} {
+		status = code
+		_, err := c.Complete(context.Background(), "s", "u", nil)
+		if err == nil || retry.IsPermanent(err) != permanent {
+			t.Errorf("status %d: permanent=%v err=%v", code, retry.IsPermanent(err), err)
+		}
+		if err != nil && len(err.Error()) > 40 {
+			t.Errorf("status %d: the error carries the response body: %v", code, err)
+		}
+	}
+	if b.failures != 5 {
+		t.Errorf("breaker saw %d transient failures, want 5 (permanent ones do not count)", b.failures)
+	}
+	srv.Close()
+	if _, err := c.Complete(context.Background(), "s", "u", nil); err == nil || retry.IsPermanent(err) {
+		t.Errorf("server down must be transient: %v", err)
+	}
+	if err := c.Ping(context.Background()); err == nil {
+		t.Error("ping to a dead server succeeded")
+	}
+}
+
+func TestEmptyChoicesIsAnError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"choices":[]}`) }))
+	defer srv.Close()
+	if _, err := New(config.LLM{BaseURL: srv.URL}, srv.Client(), nil).Complete(context.Background(), "s", "u", nil); err == nil {
+		t.Fatal("empty reply accepted")
+	}
+}
+
+func TestBreaker(t *testing.T) {
+	now := time.Unix(0, 0)
+	b := NewBreaker(3, 30*time.Second)
+	b.now = func() time.Time { return now }
+	down := errors.New("down")
+
+	b.Record(down)
+	b.Record(down)
+	if b.Open() {
+		t.Fatal("opened before the threshold")
+	}
+	b.Record(nil) // a success resets the count: failures must be consecutive
+	b.Record(down)
+	b.Record(down)
+	if b.Open() {
+		t.Fatal("non-consecutive failures opened the breaker")
+	}
+	b.Record(retry.Permanent(errors.New("bad request")))
+	if b.Open() {
+		t.Fatal("a permanent error counted against the server")
+	}
+	b.Record(down)
+	if !b.Open() {
+		t.Fatal("did not open at the threshold")
+	}
+	now = now.Add(29 * time.Second)
+	if !b.Open() {
+		t.Fatal("closed before the cooldown")
+	}
+	now = now.Add(2 * time.Second)
+	if b.Open() {
+		t.Fatal("did not half-open after the cooldown")
+	}
+	b.Record(down) // the probe failed: open again at once
+	if !b.Open() {
+		t.Fatal("a failed probe did not re-open the breaker")
+	}
+	now = now.Add(31 * time.Second)
+	b.Record(nil) // the probe succeeded
+	if b.Open() {
+		t.Fatal("did not close after a successful probe")
+	}
+}

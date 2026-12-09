@@ -3,3 +3,94 @@
 // Uses a map-backed getenv.
 
 package config
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func getenv(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
+
+var workerOK = map[string]string{"DATABASE_URL": "postgres://worker_ro:hunter2@db:5432/x", "LLM_MODEL": "some-model"}
+
+func with(extra map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range workerOK {
+		out[k] = v
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
+}
+
+func TestWorkerDefaultsAndRequired(t *testing.T) {
+	c, err := LoadWorker(getenv(workerOK))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LLM.BaseURL != "http://ollama:11434/v1" || c.Thresholds.Publish != 0.8 || c.Thresholds.Verify != 0.5 ||
+		c.NearClose != 10*time.Minute || c.Attempts != 3 || c.Verify != c.LLM {
+		t.Fatalf("%+v", c)
+	}
+	// The model has no default: an unset LLM_MODEL must stop the worker at startup, not at the first move.
+	_, err = LoadWorker(getenv(map[string]string{}))
+	if err == nil || !strings.Contains(err.Error(), "LLM_MODEL is required") || !strings.Contains(err.Error(), "DATABASE_URL is required") {
+		t.Fatalf("want both missing variables named, got: %v", err)
+	}
+}
+
+func TestWorkerRejectsBadValuesByName(t *testing.T) {
+	for key, val := range map[string]string{
+		"CONF_PUBLISH":     "high",
+		"CONF_VERIFY":      "0.9", // not below CONF_PUBLISH
+		"W_COVERAGE":       "0.9", // weights no longer sum to 1
+		"NEAR_CLOSE":       "ten minutes",
+		"HANDLER_ATTEMPTS": "0",
+		"LLM_BASE_URL":     "ollama:11434",
+		"KALSHI_BASE_URL":  "file:///etc/passwd",
+	} {
+		_, err := LoadWorker(getenv(with(map[string]string{key: val})))
+		name := strings.SplitN(key, "_", 2)[0]
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s=%s: got %v", key, val, err)
+		}
+	}
+}
+
+func TestVerifyOverridesAndRedaction(t *testing.T) {
+	c, err := LoadWorker(getenv(with(map[string]string{"LLM_API_KEY": "sk-secret-1", "VERIFY_MODEL": "other", "VERIFY_API_KEY": "sk-secret-2"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Verify.Model != "other" || c.Verify.BaseURL != c.LLM.BaseURL || c.Verify.APIKey != "sk-secret-2" {
+		t.Fatalf("%+v", c.Verify)
+	}
+	logged := fmt.Sprintf("%+v", c.Redacted())
+	for _, secret := range []string{"sk-secret-1", "sk-secret-2", "hunter2"} {
+		if strings.Contains(logged, secret) {
+			t.Errorf("%q would be logged", secret)
+		}
+	}
+	if c.LLM.APIKey != "sk-secret-1" {
+		t.Error("Redacted changed the original")
+	}
+	a, _ := LoadAPI(getenv(map[string]string{"DATABASE_URL": "postgres://api_ro:hunter2@db/x"}))
+	if strings.Contains(fmt.Sprintf("%+v", a.Redacted()), "hunter2") {
+		t.Error("API config leaks the password")
+	}
+}
+
+func TestDetector(t *testing.T) {
+	c, err := LoadDetector(getenv(map[string]string{}))
+	if err != nil || c.Window != 5*time.Minute || c.MinDelta != 0.15 || c.MinContracts != 200 || c.VolumeMult != 4 || c.Lookback != 65*time.Minute {
+		t.Fatalf("%+v %v", c, err)
+	}
+	for key, val := range map[string]string{"DETECT_WINDOW": "0s", "DETECT_MIN_DELTA": "15", "DETECT_LOOKBACK": "1m", "DETECT_GRACE": "soon"} {
+		if _, err := LoadDetector(getenv(map[string]string{key: val})); err == nil || !strings.Contains(err.Error(), "DETECT_") {
+			t.Errorf("%s=%s accepted: %v", key, val, err)
+		}
+	}
+}
