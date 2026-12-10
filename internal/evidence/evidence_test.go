@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -33,10 +32,8 @@ func client(t *testing.T, h http.Handler) (*Client, *atomic.Int32) {
 		h.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	stations := filepath.Join(t.TempDir(), "stations.json")
-	os.WriteFile(stations, []byte(`{"KXHIGHNY":"KNYC"}`), 0o600)
-	c, err := New(config.Sources{KalshiURL: srv.URL + "/trade-api/v2/", NWSURL: srv.URL, GDELTURL: srv.URL, RSSURL: srv.URL + "/feed.xml",
-		UserAgent: "test-agent", Stations: stations, Timeout: 2 * time.Second})
+	c, err := New(config.Sources{KalshiURL: srv.URL + "/trade-api/v2/", NWSURL: srv.URL, GDELTURL: srv.URL, RSSURL: srv.URL + "/feed.xml", UserAgent: "test-agent"},
+		&http.Client{Timeout: 2 * time.Second}, strings.NewReader(`{"KXHIGHNY":"KNYC"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,10 +266,10 @@ func TestNewsRequestsAreSpaced(t *testing.T) {
 }
 
 func TestStationTableIsValidated(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "s.json")
-	os.WriteFile(p, []byte(`{"KXHIGHNY":"../../etc"}`), 0o600)
-	if _, err := New(config.Sources{Stations: p}); err == nil {
-		t.Fatal("bad station id accepted")
+	for _, bad := range []string{`{"KXHIGHNY":"../../etc"}`, `not json`} {
+		if _, err := New(config.Sources{}, &http.Client{}, strings.NewReader(bad)); err == nil {
+			t.Fatalf("%s accepted", bad)
+		}
 	}
 }
 

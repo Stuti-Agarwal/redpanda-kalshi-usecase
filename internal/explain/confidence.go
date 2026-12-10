@@ -1,14 +1,18 @@
 // Confidence score from quote coverage, model self-report, evidence completeness and timestamp margin, and the three-way branch on it.
-// Weights and thresholds come from config.
+// Weights and thresholds are this package's own types; cmd/worker fills them from config.
 // A labelled heuristic.
 
 package explain
 
 import (
 	"time"
-
-	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/config"
 )
+
+// Thresholds split the confidence score into publish, verify and review.
+type Thresholds struct{ Publish, Verify float64 }
+
+// Weights are the shares of the four inputs to the score; they sum to 1.
+type Weights struct{ Coverage, Model, Complete, Margin float64 }
 
 type Action int
 
@@ -29,7 +33,7 @@ type Inputs struct {
 }
 
 // Score is a heuristic in 0..1, not a probability.
-func Score(in Inputs, w config.Weights) float64 {
+func Score(in Inputs, w Weights) float64 {
 	complete, margin := 0.0, 0.5
 	if in.Complete {
 		complete = 1
@@ -40,7 +44,7 @@ func Score(in Inputs, w config.Weights) float64 {
 	return w.Coverage*in.Coverage + w.Model*in.Model + w.Complete*complete + w.Margin*margin
 }
 
-func Branch(score float64, t config.Thresholds) Action {
+func Branch(score float64, t Thresholds) Action {
 	switch {
 	case score >= t.Publish:
 		return ActPublish

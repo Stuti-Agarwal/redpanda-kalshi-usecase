@@ -111,7 +111,7 @@ Repository layout:
 | Path | What it holds |
 |---|---|
 | `cmd/` | One folder per binary (`detector`, `worker`, `api`, `stub`, `bench`). Each `main.go` only wires packages together |
-| `internal/` | `market` is types only; `detect` and `explain` are pure logic; `evidence`, `llm`, `kafka`, `store` are adapters, one external system each; `worker` and `api` are glue; `config`, `ops`, `retry` are shared plumbing |
+| `internal/` | `market` is types only; `detect` and `explain` are pure logic; `evidence`, `llm`, `kafka`, `store` are adapters, one external system each; `worker` and `api` are glue; `config`, `ops`, `retry` are shared plumbing. `detect`, `explain` and `worker` import no driver and no `config`: `cmd/` passes them their settings, HTTP clients and metrics |
 | `connect/` | `resources.yaml` (cursor cache, rate limit), `streams/` (ingest, sink, recheck), `mappings/` (trade filter and projection), `tests/` (unit tests for that mapping), `live_check.yaml` (the first-live-run smoke check) |
 | `db/` | Schema and the init script that creates three least-privilege roles |
 | `seed/` | Weather-station table (see `seed/README.md`) |

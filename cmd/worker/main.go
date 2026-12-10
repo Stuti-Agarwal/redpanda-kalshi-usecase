@@ -73,7 +73,12 @@ func run(ctx context.Context, getenv func(string) string) error {
 		return err
 	}
 	defer st.Close()
-	ev, err := evidence.New(cfg.Sources)
+	stations, err := os.Open(cfg.Sources.Stations)
+	if err != nil {
+		return err
+	}
+	ev, err := evidence.New(cfg.Sources, &http.Client{Timeout: cfg.Sources.Timeout}, stations)
+	stations.Close()
 	if err != nil {
 		return err
 	}
@@ -93,9 +98,17 @@ func run(ctx context.Context, getenv func(string) string) error {
 
 	pipe := explain.New(
 		explain.Deps{LLM: model, Verifier: verifier, Markets: ev, Evidence: ev, Seen: st},
-		explain.Options{Thresholds: cfg.Thresholds, Weights: cfg.Weights, NearClose: cfg.NearClose, NearCloseReview: cfg.NearCloseReview, Model: cfg.LLM.Model, Now: time.Now},
+		explain.Options{Thresholds: explain.Thresholds(cfg.Thresholds), Weights: explain.Weights(cfg.Weights), NearClose: cfg.NearClose, NearCloseReview: cfg.NearCloseReview, Model: cfg.LLM.Model, Now: time.Now},
 	)
-	h := worker.New(pipe, cfg.FindingsTopic, m, log)
+	h := worker.New(pipe, m, log)
+	// The Kafka types stop here: the record's offset is a per-ticker rising version (same key, same partition).
+	handle := func(ctx context.Context, rec *kgo.Record) ([]*kgo.Record, error) {
+		key, finding, err := h.Handle(ctx, rec.Value, rec.Offset)
+		if err != nil || key == nil {
+			return nil, err
+		}
+		return []*kgo.Record{{Topic: cfg.FindingsTopic, Key: key, Value: finding}}, nil
+	}
 
 	cl, err := kafka.NewClient(ctx, cfg.Kafka,
 		kgo.ConsumerGroup(cfg.GroupID),
@@ -109,7 +122,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	defer cl.Close()
 
-	cons := kafka.NewConsumer(cl, h.Handle, cfg.DLQTopic,
+	cons := kafka.NewConsumer(cl, handle, cfg.DLQTopic,
 		retry.Policy{Attempts: cfg.Attempts, Base: time.Second, Max: 10 * time.Second},
 		paused(breaker.Open, ev.MarketDown, st.Ping, func(v float64) { m.BreakerOpen.Set(v) }), log)
 	cons.OnResult = func(r string) { m.Records.WithLabelValues(r).Inc() }

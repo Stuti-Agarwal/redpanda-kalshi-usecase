@@ -108,8 +108,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	}
 	// The same defaults the worker uses, so the numbers describe the shipped behaviour.
 	opts := explain.Options{
-		Thresholds: config.Thresholds{Publish: 0.8, Verify: 0.5},
-		Weights:    config.Weights{Coverage: 0.4, Model: 0.2, Complete: 0.2, Margin: 0.2},
+		Thresholds: explain.Thresholds{Publish: 0.8, Verify: 0.5},
+		Weights:    explain.Weights{Coverage: 0.4, Model: 0.2, Complete: 0.2, Margin: 0.2},
 		NearClose:  10 * time.Minute, NearCloseReview: 2000,
 	}
 

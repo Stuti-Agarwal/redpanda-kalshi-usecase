@@ -11,7 +11,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/config"
 	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/market"
 )
 
@@ -33,8 +32,8 @@ type Deps struct {
 }
 
 type Options struct {
-	Thresholds config.Thresholds
-	Weights    config.Weights
+	Thresholds Thresholds
+	Weights    Weights
 	NearClose  time.Duration
 	// NearCloseReview: a near-close move of at least this many contracts is still "expected", with no
 	// model call, but goes to review instead of being published. 0 turns that off.

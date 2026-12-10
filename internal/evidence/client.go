@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -61,14 +60,11 @@ func (c *Client) MarketDown() bool {
 	return time.Now().Before(c.marketRetry)
 }
 
-// New loads the station table and builds the HTTP client.
-func New(cfg config.Sources) (*Client, error) {
-	raw, err := os.ReadFile(cfg.Stations)
-	if err != nil {
-		return nil, fmt.Errorf("evidence: stations: %w", err)
-	}
+// New takes the caller's HTTP client (its timeout and transport) and the station table as JSON,
+// series ticker to NWS station. The redirect rule is set here, on a copy, whatever client is passed in.
+func New(cfg config.Sources, hc *http.Client, stationsJSON io.Reader) (*Client, error) {
 	stations := map[string]string{}
-	if err := json.Unmarshal(raw, &stations); err != nil {
+	if err := json.NewDecoder(io.LimitReader(stationsJSON, maxBody)).Decode(&stations); err != nil {
 		return nil, fmt.Errorf("evidence: stations: %w", err)
 	}
 	for series, st := range stations {
@@ -79,10 +75,9 @@ func New(cfg config.Sources) (*Client, error) {
 	cfg.KalshiURL = strings.TrimRight(cfg.KalshiURL, "/")
 	cfg.NWSURL = strings.TrimRight(cfg.NWSURL, "/")
 	cfg.GDELTURL = strings.TrimRight(cfg.GDELTURL, "/")
-	return &Client{
-		cfg: cfg, stations: stations, markets: map[string]cachedMarket{},
-		hc: &http.Client{Timeout: cfg.Timeout, CheckRedirect: sameHost},
-	}, nil
+	safe := *hc
+	safe.CheckRedirect = sameHost
+	return &Client{cfg: cfg, stations: stations, markets: map[string]cachedMarket{}, hc: &safe}, nil
 }
 
 // sameHost refuses a redirect that leaves the host we chose to call.

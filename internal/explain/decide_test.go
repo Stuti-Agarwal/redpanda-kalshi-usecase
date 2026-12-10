@@ -9,15 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/config"
 	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/market"
 )
 
 var (
 	ws      = time.Date(2026, 12, 8, 19, 0, 0, 0, time.UTC)
 	testMv  = market.Move{ID: market.MoveID("KXHIGHNY-26DEC08-T52", ws), Ticker: "KXHIGHNY-26DEC08-T52", WindowStart: ws, WindowEnd: ws.Add(5 * time.Minute), PriceFrom: 0.12, PriceTo: 0.61, Contracts: 4210}
-	weights = config.Weights{Coverage: 0.4, Model: 0.2, Complete: 0.2, Margin: 0.2}
-	thresh  = config.Thresholds{Publish: 0.8, Verify: 0.5}
+	weights = Weights{Coverage: 0.4, Model: 0.2, Complete: 0.2, Margin: 0.2}
+	thresh  = Thresholds{Publish: 0.8, Verify: 0.5}
 )
 
 func at(offset time.Duration) market.Citation {

@@ -4,7 +4,11 @@
 
 package ops
 
-import "github.com/prometheus/client_golang/prometheus"
+import (
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+)
 
 type Metrics struct {
 	Records      *prometheus.CounterVec // result: ok | skipped | dlq | error
@@ -31,3 +35,14 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	reg.MustRegister(m.Records, m.Moves, m.LateTrades, m.BadTrades, m.Findings, m.ModelCalls, m.HandleSecond, m.BreakerOpen)
 	return m
 }
+
+// The three methods below are what internal/worker counts; they keep Prometheus types out of it.
+
+func (m *Metrics) Skipped() { m.Records.WithLabelValues("skipped").Inc() }
+
+func (m *Metrics) Finding(label, status string, modelCalls int) {
+	m.Findings.WithLabelValues(label, status).Inc()
+	m.ModelCalls.Add(float64(modelCalls))
+}
+
+func (m *Metrics) Handled(d time.Duration) { m.HandleSecond.Observe(d.Seconds()) }
