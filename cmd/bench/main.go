@@ -1,5 +1,5 @@
-// Model benchmark: runs seed/bench_cases.json through the real route and extract prompts for each model named on the command line.
-// Prints valid-JSON rate, validation pass rate and seconds per call per model.
+// Model benchmark: runs eval/cases.json through the real pipeline (route, extract, rules, second pass) for each model named on the command line.
+// Prints valid-JSON rate, validation pass rate and seconds per call per model, then scores the findings against the cases' expected labels.
 // Evidence for choosing LLM_MODEL; it does not choose.
 
 package main
@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -33,11 +34,18 @@ func main() {
 	}
 }
 
+type caseFile struct {
+	Status string      `json:"status"` // starts with "draft" until the owner has reviewed the labels
+	Cases  []benchCase `json:"cases"`
+}
+
 type benchCase struct {
-	Name   string        `json:"name"`
-	Move   market.Move   `json:"move"`
-	Market market.Market `json:"market"`
-	Items  []market.Item `json:"items"`
+	Name       string        `json:"name"`
+	Move       market.Move   `json:"move"`
+	Market     market.Market `json:"market"`
+	Items      []market.Item `json:"items"`
+	FetchError bool          `json:"fetch_error"` // the evidence source failed; items, if any, came from the fallback
+	Expect     expect        `json:"expect"`
 }
 
 // fixed serves one case's market and evidence, so only the model varies between runs.
@@ -46,6 +54,9 @@ type fixed struct{ c benchCase }
 func (f fixed) Market(context.Context, string) (market.Market, error) { return f.c.Market, nil }
 func (f fixed) HasWeather(market.Market) bool                         { return true }
 func (f fixed) Fetch(context.Context, market.Kind, market.Market, string, time.Time, time.Time) ([]market.Item, error) {
+	if f.c.FetchError {
+		return f.c.Items, errors.New("bench: this case says the evidence source failed")
+	}
 	return f.c.Items, nil
 }
 func (f fixed) Seen(context.Context, string, string, string) (bool, error) { return false, nil }
@@ -71,7 +82,7 @@ func (t *timed) Complete(ctx context.Context, system, user string, schema []byte
 
 func run(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
-	casesPath := fs.String("cases", "seed/bench_cases.json", "benchmark cases")
+	casesPath := fs.String("cases", "eval/cases.json", "benchmark cases")
 	repeats := fs.Int("n", 1, "runs per case")
 	timeout := fs.Duration("timeout", 3*time.Minute, "per model call")
 	if err := fs.Parse(args); err != nil {
@@ -85,10 +96,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	if err != nil {
 		return err
 	}
-	var cases []benchCase
-	if err := json.Unmarshal(raw, &cases); err != nil {
+	var file caseFile
+	if err := json.Unmarshal(raw, &file); err != nil {
 		return fmt.Errorf("%s: %w", *casesPath, err)
 	}
+	cases := file.Cases
 	base := getenv("LLM_BASE_URL")
 	if base == "" {
 		base = "http://localhost:11434/v1"
@@ -109,6 +121,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 		t := &timed{inner: client}
 		passed, firstTry, total := 0, 0, 0
 		var labels []string
+		var outs []outcome
 		for _, c := range cases {
 			for range *repeats {
 				total++
@@ -125,9 +138,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 					// A timeout or a refused call is a result too: record it and go on to the next case.
 					fmt.Fprintf(os.Stderr, "bench: %s on %q: %v\n", name, c.Name, err)
 					labels = append(labels, "ERROR")
+					outs = append(outs, outcome{Name: c.Name, Want: c.Expect, Label: "ERROR"})
 					continue
 				}
 				labels = append(labels, string(fd.Label))
+				o2 := outcome{Name: c.Name, Want: c.Expect, Route: string(fd.Kind), Label: string(fd.Label), Status: string(fd.Status)}
+				for _, e := range fd.Evidence {
+					o2.Cites = append(o2.Cites, e.ID)
+				}
+				outs = append(outs, o2)
 				if fd.Status != market.ExtractionFailed {
 					passed++
 				}
@@ -144,6 +163,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 		fmt.Fprintf(tw, "%s\t%d\t%.0f%%\t%d/%d\t%d/%d\t%.1f\t%s\n", name, t.calls,
 			100*float64(t.validJSON)/float64(max(t.calls, 1)), passed, total, firstTry, total,
 			t.seconds/float64(max(t.calls, 1)), strings.Join(labels, ","))
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+		writeScore(out, name, file.Status, outs)
 	}
-	return tw.Flush()
+	return nil
 }

@@ -16,7 +16,7 @@ Open <http://127.0.0.1:28080/> for the review queue, or `curl 'http://127.0.0.1:
 
 The first start pulls the model into a Docker volume, so it takes a while. The worker starts before the model is ready; until the model answers, moves wait in the `kalshi.moves` topic and nothing is lost.
 
-**Model.** The default is `nemotron-3-nano:4b`, chosen from `make bench`, which runs the real prompts on five recorded cases and prints valid-JSON rate, cases passed and seconds per call. Measured on the Ollama installed on the build Mac (not in Docker, and before the second pass became mandatory for `explained`):
+**Model.** The default is `nemotron-3-nano:4b`, chosen from `make bench`, which at the time ran the real prompts on five unlabelled cases and printed valid-JSON rate, cases passed and seconds per call. Measured on the Ollama installed on the build Mac (not in Docker, and before the second pass became mandatory for `explained`):
 
 | Model | Calls | Valid JSON | Cases passed | Seconds per call |
 |---|---|---|---|---|
@@ -69,7 +69,7 @@ The report does not cover three things, which need a look by hand on that first 
 | `make test` | `go test -race ./...` |
 | `make lint` | `go vet`, `connect lint`, and the Connect mapping unit tests |
 | `make live-check` | Smoke-check the live Kalshi API against the real trade mapping (see "First live run") |
-| `make bench MODELS="a b"` | Benchmark models on the real prompts (uses the Ollama on this machine unless `LLM_BASE_URL` is set) |
+| `make bench MODELS="a b"` | Run `eval/cases.json` through the real pipeline for each model and score the findings against the expected labels (uses the Ollama on this machine unless `LLM_BASE_URL` is set) |
 | `make replay-dlq` | Copy dead-lettered moves back to `kalshi.moves` |
 | `docker compose down` | Stop and remove the containers (add `-v` to drop the model volume) |
 
@@ -114,7 +114,8 @@ Repository layout:
 | `internal/` | `market` is types only; `detect` and `explain` are pure logic; `evidence`, `llm`, `kafka`, `store` are adapters, one external system each; `worker` and `api` are glue; `config`, `ops`, `retry` are shared plumbing |
 | `connect/` | `resources.yaml` (cursor cache, rate limit), `streams/` (ingest, sink, recheck), `mappings/` (trade filter and projection), `tests/` (unit tests for that mapping), `live_check.yaml` (the first-live-run smoke check) |
 | `db/` | Schema and the init script that creates three least-privilege roles |
-| `seed/` | Weather-station table and benchmark cases (see `seed/README.md`) |
+| `seed/` | Weather-station table (see `seed/README.md`) |
+| `eval/` | `cases.json`: 16 labelled cases for `make bench`. `REVIEW.md`: the review sheet. **The labels are a draft until the owner has reviewed them** |
 | `docs/TRADEOFFS.md` | Each tradeoff taken: the choice, the alternative, and when the alternative wins |
 
 ## What happens when something fails
