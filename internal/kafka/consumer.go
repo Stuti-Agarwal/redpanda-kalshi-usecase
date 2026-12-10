@@ -33,7 +33,7 @@ type Consumer struct {
 	handle   Handler
 	dlqTopic string
 	policy   retry.Policy
-	paused   func() bool // true while the model breaker is open
+	paused   func() bool // true while something every record needs (the model, the database) is down
 	log      *slog.Logger
 	OnResult func(result string) // optional metric hook: ok | dlq
 	pauseGap time.Duration
@@ -56,9 +56,9 @@ func (c *Consumer) Run(ctx context.Context) error {
 		if fetches.IsClientClosed() || ctx.Err() != nil {
 			return nil
 		}
-		fetches.EachError(func(t string, p int32, err error) {
-			c.log.Error("fetch failed", "topic", t, "partition", p, "err", err)
-		})
+		if !afterFetchErrors(ctx, fetches, c.log) {
+			return nil
+		}
 		var (
 			wg   sync.WaitGroup
 			mu   sync.Mutex
@@ -87,14 +87,44 @@ func (c *Consumer) Run(ctx context.Context) error {
 	}
 }
 
-// waitUnpaused blocks while the breaker is open. False means ctx ended.
+// fetchErrGap is the wait after a poll that returned errors. Without it a broker that keeps
+// answering with an error is polled, and logged, in a tight loop.
+var fetchErrGap = time.Second
+
+// afterFetchErrors logs the poll's errors and, if there were any, waits. False means ctx ended.
+func afterFetchErrors(ctx context.Context, fetches kgo.Fetches, log *slog.Logger) bool {
+	failed := false
+	fetches.EachError(func(t string, p int32, err error) {
+		failed = true
+		log.Error("fetch failed", "topic", t, "partition", p, "err", err)
+	})
+	if !failed {
+		return true
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(fetchErrGap):
+		return true
+	}
+}
+
+// waitUnpaused blocks while a dependency is down. False means ctx ended.
 func (c *Consumer) waitUnpaused(ctx context.Context) bool {
+	waited := false
 	for c.paused() {
+		if !waited { // once per outage, not once per look
+			waited = true
+			c.log.Warn("a dependency is unavailable, not taking records until it answers")
+		}
 		select {
 		case <-ctx.Done():
 			return false
 		case <-time.After(c.pauseGap):
 		}
+	}
+	if waited {
+		c.log.Info("dependency is back, taking records again")
 	}
 	return ctx.Err() == nil
 }
@@ -115,8 +145,8 @@ func (c *Consumer) process(ctx context.Context, rec *kgo.Record) error {
 		case ctx.Err() != nil:
 			return nil
 		case err != nil && c.paused() && !retry.IsPermanent(err):
-			// The model went down mid-record: wait and try this record again, do not dead-letter it.
-			c.log.Warn("model unavailable, holding the record until it answers", "topic", rec.Topic,
+			// A dependency went down mid-record: wait and try this record again, do not dead-letter it.
+			c.log.Warn("dependency unavailable, holding the record until it answers", "topic", rec.Topic,
 				"partition", rec.Partition, "offset", rec.Offset, "err", err)
 			continue
 		case err != nil:

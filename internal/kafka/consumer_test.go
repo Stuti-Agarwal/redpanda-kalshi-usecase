@@ -27,6 +27,8 @@ type fakeClient struct {
 	produced   []*kgo.Record
 	produceErr error
 	commitErr  error
+	fetchErr   error // when set, every poll returns this error and no records
+	polls      int
 	done       func()
 	want       int // stop after this many log entries
 }
@@ -40,6 +42,11 @@ func (f *fakeClient) note(s string) {
 
 func (f *fakeClient) PollFetches(ctx context.Context) kgo.Fetches {
 	f.mu.Lock()
+	f.polls++
+	if f.fetchErr != nil {
+		f.mu.Unlock()
+		return kgo.Fetches{{Topics: []kgo.FetchTopic{{Topic: "kalshi.moves", Partitions: []kgo.FetchPartition{{Partition: 0, Err: f.fetchErr}}}}}}
+	}
 	recs := f.recs
 	f.recs = nil
 	f.mu.Unlock()
@@ -235,5 +242,30 @@ func TestTailProducesWhatTheHandlerReturns(t *testing.T) {
 		return []*kgo.Record{{Topic: "kalshi.moves"}}
 	}); err == nil {
 		t.Fatal("a failed produce must stop the detector")
+	}
+}
+
+func TestPersistentFetchErrorDoesNotSpin(t *testing.T) {
+	old := fetchErrGap
+	fetchErrGap = 20 * time.Millisecond
+	defer func() { fetchErrGap = old }()
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	never := func(context.Context, *kgo.Record) ([]*kgo.Record, error) { return nil, nil }
+	for name, run := range map[string]func(context.Context, *fakeClient) error{
+		"consumer": func(ctx context.Context, f *fakeClient) error {
+			return NewConsumer(f, never, "kalshi.dlq", retry.Policy{Attempts: 1}, func() bool { return false }, quiet).Run(ctx)
+		},
+		"tail": func(ctx context.Context, f *fakeClient) error {
+			return Tail(ctx, f, quiet, func([]*kgo.Record) []*kgo.Record { return nil })
+		},
+	} {
+		f := &fakeClient{fetchErr: errors.New("broker not available")}
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		err := run(ctx, f)
+		cancel()
+		// 100 ms with a 20 ms wait is at most six polls; without the wait it is tens of thousands.
+		if err != nil || f.polls < 2 || f.polls > 6 {
+			t.Errorf("%s: err=%v, %d polls in 100 ms", name, err, f.polls)
+		}
 	}
 }

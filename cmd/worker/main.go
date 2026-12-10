@@ -32,9 +32,27 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	context.AfterFunc(ctx, stop) // once shutdown has begun, a second signal kills the process the default way
 	if err := run(ctx, os.Getenv); err != nil {
 		fmt.Fprintln(os.Stderr, "worker:", err)
 		os.Exit(1)
+	}
+}
+
+// paused tells the consumer to stop taking moves and hold the one in hand. Every move needs the model
+// and the database (the seen-check comes first), so an outage of either is not that move's fault:
+// dead-lettering during it would empty the topic into the DLQ.
+// shortcut: one database ping per record and per second while waiting; cache the result if moves ever arrive faster than the model answers.
+func paused(breakerOpen func() bool, pingDB func(context.Context) error, gauge func(float64)) func() bool {
+	return func() bool {
+		if breakerOpen() {
+			gauge(1)
+			return true
+		}
+		gauge(0)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		return pingDB(ctx) != nil
 	}
 }
 
@@ -88,17 +106,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	defer cl.Close()
 
-	paused := func() bool {
-		open := breaker.Open()
-		if open {
-			m.BreakerOpen.Set(1)
-		} else {
-			m.BreakerOpen.Set(0)
-		}
-		return open
-	}
 	cons := kafka.NewConsumer(cl, h.Handle, cfg.DLQTopic,
-		retry.Policy{Attempts: cfg.Attempts, Base: time.Second, Max: 10 * time.Second}, paused, log)
+		retry.Policy{Attempts: cfg.Attempts, Base: time.Second, Max: 10 * time.Second},
+		paused(breaker.Open, st.Ping, func(v float64) { m.BreakerOpen.Set(v) }), log)
 	cons.OnResult = func(r string) { m.Records.WithLabelValues(r).Inc() }
 
 	mux := http.NewServeMux()

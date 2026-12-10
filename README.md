@@ -104,7 +104,7 @@ Kalshi REST ─► ingest_trades (Connect: poll, cursor, filter, project, route)
 
 The model never supplies a timestamp and never picks the label.
 
-**API** (`cmd/api`). `GET /api/findings?label=&status=&limit=`, `GET /api/findings/{id}`, the queue page `/` and the finding page `/finding/{id}`. Read-only database role.
+**API** (`cmd/api`). `GET /api/findings?label=&status=&limit=`, `GET /api/findings/{id}`, the queue page `/` and the finding page `/finding/{id}`. Read-only database role. The published port serves only these; `/healthz`, `/readyz` and `/metrics` are on a separate ops port (9090 inside the container, as for the detector and the worker) that compose does not publish.
 
 Repository layout:
 
@@ -127,6 +127,7 @@ Repository layout:
 | Postgres is down when Connect reads the cursor | The tick fails and is skipped. It is not treated as a first run | No |
 | More than 10,000 trades arrive between two polls | The newest 10 pages are taken and a warning is logged | **Yes**, the older trades of that tick. A stated limit; the fix is the authenticated WebSocket |
 | Detector restarts | Re-reads 65 minutes of trades and rebuilds its windows. Moves it emits again have the same ids and the worker skips them | No |
+| Postgres is down when a move reaches the worker | The worker's first step is a database read (has this move been explained already?). While the database does not answer the worker stops taking moves and holds the one in hand, as it does for the model. Nothing is dead-lettered | No |
 | Model is down, still loading, or not yet pulled | After three failed calls the circuit breaker opens and the worker stops taking moves. They wait in `kalshi.moves` (7-day retention). One move probes every 30 s | No |
 | Model returns invalid JSON or an unverifiable quote | Up to two retries with the errors fed back. Then the finding is stored as `extraction_failed` / `needs_review`. It is not dead-lettered: it is a content failure | No |
 | Model writes an accusing summary ("manipulation", "insider", ...) | Rejected and retried; if it persists, replaced by a neutral rule-written sentence | No |

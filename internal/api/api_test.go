@@ -128,3 +128,12 @@ func TestStoreErrorsAreNotLeaked(t *testing.T) {
 		t.Fatalf("status %d body %s", resp.StatusCode, body)
 	}
 }
+
+func TestPublicHandlerHasNoOpsRoutes(t *testing.T) {
+	// Readiness prints dependency errors and metrics describe the process; both live on the ops port only.
+	for _, path := range []string{"/metrics", "/readyz", "/healthz"} {
+		if resp, _ := get(t, &fakeReader{}, path); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s on the public handler: status %d, want 404", path, resp.StatusCode)
+		}
+	}
+}

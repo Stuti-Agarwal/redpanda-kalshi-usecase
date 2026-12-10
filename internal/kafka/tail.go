@@ -20,9 +20,9 @@ func Tail(ctx context.Context, cl client, log *slog.Logger, h func([]*kgo.Record
 		if fetches.IsClientClosed() || ctx.Err() != nil {
 			return nil
 		}
-		fetches.EachError(func(t string, p int32, err error) {
-			log.Error("fetch failed", "topic", t, "partition", p, "err", err)
-		})
+		if !afterFetchErrors(ctx, fetches, log) {
+			return nil
+		}
 		if out := h(fetches.Records()); len(out) > 0 {
 			if err := cl.ProduceSync(ctx, out...).FirstErr(); err != nil {
 				if ctx.Err() != nil {

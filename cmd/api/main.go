@@ -1,15 +1,17 @@
 // Wires the read-only API: config, store, http.Server with timeouts, graceful shutdown.
-// Serves JSON under /api and two server-rendered pages, plus /healthz /readyz /metrics.
+// Serves JSON under /api and two server-rendered pages on the public port; /healthz /readyz /metrics on a separate ops port that compose does not publish.
 // No business logic lives here.
 
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -23,6 +25,7 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	context.AfterFunc(ctx, stop) // once shutdown has begun, a second signal kills the process the default way
 	if err := run(ctx, os.Getenv); err != nil {
 		fmt.Fprintln(os.Stderr, "api:", err)
 		os.Exit(1)
@@ -34,7 +37,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
-	ops.HealthcheckArg(cfg.Addr)
+	ops.HealthcheckArg(cfg.OpsAddr)
 	log := ops.NewLogger(cfg.LogLevel, "api")
 	log.Info("starting", "config", cfg.Redacted())
 
@@ -44,10 +47,17 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	defer st.Close()
 
-	mux := http.NewServeMux()
-	ops.Mount(mux, st.Ping, prometheus.NewRegistry())
-	mux.Handle("/", api.New(st, log))
-	err = ops.Serve(ctx, cfg.Addr, mux)
+	// Readiness prints the database error and metrics describe the process: neither belongs on the published port.
+	opsMux := http.NewServeMux()
+	ops.Mount(opsMux, st.Ping, prometheus.NewRegistry())
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	wg.Go(func() { errs[0] = ops.Serve(ctx, cfg.OpsAddr, opsMux); cancel() })
+	wg.Go(func() { errs[1] = ops.Serve(ctx, cfg.Addr, api.New(st, log)); cancel() })
+	wg.Wait()
 	log.Info("stopped")
-	return err
+	return errors.Join(errs...)
 }

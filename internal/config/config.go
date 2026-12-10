@@ -76,7 +76,8 @@ type Worker struct {
 }
 
 type API struct {
-	Addr        string
+	Addr        string // public: JSON and pages only
+	OpsAddr     string // internal: /healthz /readyz /metrics
 	LogLevel    string
 	DatabaseURL string
 }
@@ -233,6 +234,7 @@ func LoadAPI(getenv func(string) string) (API, error) {
 	e := &env{get: getenv}
 	c := API{
 		Addr:        e.str("API_ADDR", ":8080"),
+		OpsAddr:     e.str("OPS_ADDR", ":9090"),
 		LogLevel:    e.str("LOG_LEVEL", "info"),
 		DatabaseURL: e.str("DATABASE_URL", ""),
 	}
