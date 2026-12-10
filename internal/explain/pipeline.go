@@ -36,8 +36,11 @@ type Options struct {
 	Thresholds config.Thresholds
 	Weights    config.Weights
 	NearClose  time.Duration
-	Model      string           // recorded on the finding
-	Now        func() time.Time // injected so tests control time
+	// NearCloseReview: a near-close move of at least this many contracts is still "expected", with no
+	// model call, but goes to review instead of being published. 0 turns that off.
+	NearCloseReview float64
+	Model           string           // recorded on the finding
+	Now             func() time.Time // injected so tests control time
 }
 
 type Pipeline struct {
@@ -84,6 +87,12 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 	if !m.CloseTime.IsZero() && !mv.WindowEnd.Before(m.CloseTime.Add(-p.o.NearClose)) {
 		f.Label, f.Status, f.Confidence, f.EvidenceComplete = market.Expected, market.Published, 1, true
 		f.Explanation = fmt.Sprintf("The move ended within %s of the market's close, when prices converge on the outcome.", p.o.NearClose)
+		if p.o.NearCloseReview > 0 && mv.Contracts >= p.o.NearCloseReview {
+			// The last minutes are also when trading on the outcome itself would happen. Nothing here can
+			// tell the two apart, so a large one is put in front of a person rather than closed.
+			f.Status = market.Review
+			f.Explanation += fmt.Sprintf(" It was not checked against any evidence. It is in the review queue because %.0f contracts traded, at or above the %.0f set for near-close moves.", mv.Contracts, p.o.NearCloseReview)
+		}
 		return f, false, nil
 	}
 

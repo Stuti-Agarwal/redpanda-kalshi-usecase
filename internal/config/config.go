@@ -59,23 +59,24 @@ type Thresholds struct{ Publish, Verify float64 }
 type Weights struct{ Coverage, Model, Complete, Margin float64 }
 
 type Worker struct {
-	Kafka         Kafka
-	OpsAddr       string
-	LogLevel      string
-	MovesTopic    string
-	FindingsTopic string
-	DLQTopic      string
-	GroupID       string
-	DatabaseURL   string
-	LLM           LLM
-	Verify        LLM // defaults to LLM
-	Sources       Sources
-	Thresholds    Thresholds
-	Weights       Weights
-	NearClose     time.Duration
-	Attempts      int
-	BreakerAfter  int
-	BreakerWait   time.Duration
+	Kafka           Kafka
+	OpsAddr         string
+	LogLevel        string
+	MovesTopic      string
+	FindingsTopic   string
+	DLQTopic        string
+	GroupID         string
+	DatabaseURL     string
+	LLM             LLM
+	Verify          LLM // defaults to LLM
+	Sources         Sources
+	Thresholds      Thresholds
+	Weights         Weights
+	NearClose       time.Duration
+	NearCloseReview float64
+	Attempts        int
+	BreakerAfter    int
+	BreakerWait     time.Duration
 }
 
 type API struct {
@@ -193,10 +194,12 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			Coverage: e.float("W_COVERAGE", 0.4), Model: e.float("W_MODEL", 0.2),
 			Complete: e.float("W_COMPLETE", 0.2), Margin: e.float("W_MARGIN", 0.2),
 		},
-		NearClose:    e.duration("NEAR_CLOSE", 10*time.Minute),
-		Attempts:     e.integer("HANDLER_ATTEMPTS", 3),
-		BreakerAfter: e.integer("BREAKER_FAILURES", 3),
-		BreakerWait:  e.duration("BREAKER_COOLDOWN", 30*time.Second),
+		NearClose: e.duration("NEAR_CLOSE", 10*time.Minute),
+		// Ten times the detector's floor (DETECT_MIN_CONTRACTS=200): every move has at least 200.
+		NearCloseReview: e.float("NEAR_CLOSE_REVIEW_CONTRACTS", 2000),
+		Attempts:        e.integer("HANDLER_ATTEMPTS", 3),
+		BreakerAfter:    e.integer("BREAKER_FAILURES", 3),
+		BreakerWait:     e.duration("BREAKER_COOLDOWN", 30*time.Second),
 	}
 	c.Verify = LLM{
 		BaseURL: firstNonEmpty(e.opt("VERIFY_BASE_URL"), c.LLM.BaseURL),
@@ -217,6 +220,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 	e.check(w.Coverage >= 0 && w.Model >= 0 && w.Complete >= 0 && w.Margin >= 0 &&
 		abs(w.Coverage+w.Model+w.Complete+w.Margin-1) < 1e-6, "W_* weights must be non-negative and sum to 1")
 	e.check(c.LLM.MaxTokens >= 200, "LLM_MAX_TOKENS must be at least 200")
+	e.check(c.NearCloseReview >= 0, "NEAR_CLOSE_REVIEW_CONTRACTS must not be negative")
 	e.check(c.Attempts >= 1, "HANDLER_ATTEMPTS must be at least 1")
 	e.check(c.BreakerAfter >= 1, "BREAKER_FAILURES must be at least 1")
 	return c, errors.Join(e.errs...)

@@ -170,6 +170,7 @@ services:
       HTTP_USER_AGENT: ${HTTP_USER_AGENT:-market-integrity-watch/0.1 (take-home exercise)}
       STATIONS_FILE: /app/seed/stations.json
       NEAR_CLOSE: ${NEAR_CLOSE:-10m}
+      NEAR_CLOSE_REVIEW_CONTRACTS: ${NEAR_CLOSE_REVIEW_CONTRACTS:-2000}
       CONF_PUBLISH: ${CONF_PUBLISH:-0.8}
       CONF_VERIFY: ${CONF_VERIFY:-0.5}
       LOG_LEVEL: ${LOG_LEVEL:-info}

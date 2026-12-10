@@ -84,7 +84,7 @@ func run(t *testing.T, w *fakeWorld, main, verifier *fakeLLM, mv market.Move) (m
 		verifier = &fakeLLM{}
 	}
 	p := New(Deps{LLM: main, Verifier: verifier, Markets: w, Evidence: w, Seen: w},
-		Options{Thresholds: thresh, Weights: weights, NearClose: 10 * time.Minute, Model: "test-model", Now: func() time.Time { return ws.Add(2 * time.Hour) }})
+		Options{Thresholds: thresh, Weights: weights, NearClose: 10 * time.Minute, NearCloseReview: 5000, Model: "test-model", Now: func() time.Time { return ws.Add(2 * time.Hour) }})
 	return p.Run(context.Background(), mv, 42)
 }
 
@@ -353,6 +353,23 @@ func TestEarlyStopsMakeNoExtraModelCalls(t *testing.T) {
 	f, _, err = run(t, w, &fakeLLM{replies: []string{routeWeather}}, nil, testMv)
 	if err != nil || f.Label != market.NeedsReview || f.ModelCalls != 1 {
 		t.Fatalf("no evidence: %+v %v", f, err)
+	}
+}
+
+func TestLargeNearCloseMoveGoesToReview(t *testing.T) {
+	// Both sides of the threshold (5000 in these tests): same label, no model call, different status.
+	for contracts, want := range map[float64]market.Status{4999: market.Published, 5000: market.Review, 90000: market.Review} {
+		w := world()
+		w.market.CloseTime = testMv.WindowEnd.Add(5 * time.Minute)
+		mv := testMv
+		mv.Contracts = contracts
+		f, _, err := run(t, w, &fakeLLM{}, nil, mv)
+		if err != nil || f.Label != market.Expected || f.Status != want || f.ModelCalls != 0 {
+			t.Errorf("%.0f contracts: %s/%s calls=%d err=%v", contracts, f.Label, f.Status, f.ModelCalls, err)
+		}
+		if said := strings.Contains(f.Explanation, "review queue because"); said != (want == market.Review) {
+			t.Errorf("%.0f contracts: explanation %q", contracts, f.Explanation)
+		}
 	}
 }
 
