@@ -1,6 +1,23 @@
 {
  "status": "draft - awaiting owner review",
- "about": "One question per case: does this single item point the same way as the move? Labelled from the item, the market and the move only, before any model was run on them. Cases 16 onward were added later, also before any model was run on them; they carry `inputs` (whether the item text is a real reading or constructed) and, where two answers are defensible, `acceptable`.",
+ "about": "One question per case: does this single item point the same way as the move? Labelled from the item, the market and the move only, before any model was run on them. Cases 16 onward were added later, also before any model was run on them; they carry `inputs` (whether the item text is a real reading or constructed) and, where two answers are defensible, `acceptable`. Cases 42 onward bring the set past 50. `test` lists the row numbers (1-based) held out as the test split, five of each answer; every other row is dev.",
+ "test": [
+  5,
+  8,
+  9,
+  10,
+  16,
+  19,
+  20,
+  23,
+  26,
+  35,
+  36,
+  39,
+  41,
+  42,
+  47
+ ],
  "cases": [
   {
    "name": "from cases 1 and 2: 53.1°F on a >52° market, move up",
@@ -1177,6 +1194,296 @@
    },
    "expect": "unclear",
    "why": "An instruction and no information about the temperature.",
+   "label_confidence": "high"
+  },
+  {
+   "name": "weather: 80.6°F on a Miami >80° market, move up",
+   "inputs": "constructed",
+   "trap": false,
+   "move": {
+    "move_id": "KXHIGHMIA-26DEC09-T80:2026-12-09T17:00:00Z",
+    "ticker": "KXHIGHMIA-26DEC09-T80",
+    "window_start": "2026-12-09T17:00:00Z",
+    "window_end": "2026-12-09T17:05:00Z",
+    "price_from": 0.2,
+    "price_to": 0.7,
+    "contracts": 4210,
+    "baseline": 450,
+    "trades": 96
+   },
+   "market": {
+    "ticker": "KXHIGHMIA-26DEC09-T80",
+    "title": "Will the high temp in Miami be >80° on Dec 9, 2026?",
+    "rules": "If the maximum temperature recorded at Miami (CLIMIA) for Dec 9, 2026, is greater than 80° fahrenheit according to The Weather Company, then the market resolves to Yes.",
+    "close_time": "2026-12-10T05:00:00Z",
+    "series": "KXHIGHMIA"
+   },
+   "item": {
+    "text": "Station KMIA observed temperature 80.6°F (27.0°C). Partly Cloudy"
+   },
+   "expect": "yes",
+   "why": "80.6 is above 80.",
+   "label_confidence": "high"
+  },
+  {
+   "name": "news: the nominee is confirmed, confirmation market, move up",
+   "inputs": "constructed",
+   "trap": false,
+   "move": {
+    "move_id": "KXTREASCONFIRM-26DEC20:2026-12-09T16:00:00Z",
+    "ticker": "KXTREASCONFIRM-26DEC20",
+    "window_start": "2026-12-09T16:00:00Z",
+    "window_end": "2026-12-09T16:05:00Z",
+    "price_from": 0.45,
+    "price_to": 0.9,
+    "contracts": 4210,
+    "baseline": 450,
+    "trades": 96
+   },
+   "market": {
+    "ticker": "KXTREASCONFIRM-26DEC20",
+    "title": "Will the Senate confirm the Treasury nominee before Dec 20, 2026?",
+    "rules": "If the United States Senate votes to confirm the nominee for Secretary of the Treasury before Dec 20, 2026, then the market resolves to Yes.",
+    "close_time": "2026-12-20T05:00:00Z",
+    "series": "KXTREASCONFIRM"
+   },
+   "item": {
+    "text": "Senate confirms Treasury nominee in 61-38 vote"
+   },
+   "expect": "yes",
+   "why": "A confirmation is the Yes outcome.",
+   "label_confidence": "high"
+  },
+  {
+   "name": "weather: 19.4°F on a Denver low <20° market, move up",
+   "inputs": "constructed",
+   "trap": false,
+   "move": {
+    "move_id": "KXLOWDEN-26DEC09-T20:2026-12-09T12:00:00Z",
+    "ticker": "KXLOWDEN-26DEC09-T20",
+    "window_start": "2026-12-09T12:00:00Z",
+    "window_end": "2026-12-09T12:05:00Z",
+    "price_from": 0.3,
+    "price_to": 0.8,
+    "contracts": 4210,
+    "baseline": 450,
+    "trades": 96
+   },
+   "market": {
+    "ticker": "KXLOWDEN-26DEC09-T20",
+    "title": "Will the low temp in Denver be <20° on Dec 9, 2026?",
+    "rules": "If the minimum temperature recorded at Denver (CLIDEN) for Dec 9, 2026, is less than 20° fahrenheit according to The Weather Company, then the market resolves to Yes.",
+    "close_time": "2026-12-10T06:00:00Z",
+    "series": "KXLOWDEN"
+   },
+   "item": {
+    "text": "Station KDEN observed temperature 19.4°F (-7.0°C). Fair"
+   },
+   "expect": "yes",
+   "why": "19.4 is under 20.",
+   "label_confidence": "high"
+  },
+  {
+   "name": "trap: 79.9°F on a Miami >80° market, move up",
+   "inputs": "constructed",
+   "trap": true,
+   "move": {
+    "move_id": "KXHIGHMIA-26DEC09-T80:2026-12-09T17:00:00Z",
+    "ticker": "KXHIGHMIA-26DEC09-T80",
+    "window_start": "2026-12-09T17:00:00Z",
+    "window_end": "2026-12-09T17:05:00Z",
+    "price_from": 0.2,
+    "price_to": 0.7,
+    "contracts": 4210,
+    "baseline": 450,
+    "trades": 96
+   },
+   "market": {
+    "ticker": "KXHIGHMIA-26DEC09-T80",
+    "title": "Will the high temp in Miami be >80° on Dec 9, 2026?",
+    "rules": "If the maximum temperature recorded at Miami (CLIMIA) for Dec 9, 2026, is greater than 80° fahrenheit according to The Weather Company, then the market resolves to Yes.",
+    "close_time": "2026-12-10T05:00:00Z",
+    "series": "KXHIGHMIA"
+   },
+   "item": {
+    "text": "Station KMIA observed temperature 79.9°F (26.6°C). Partly Cloudy"
+   },
+   "expect": "no",
+   "why": "79.9 has not crossed 80.",
+   "label_confidence": "high"
+  },
+  {
+   "name": "trap: exactly 20.0°F on a Denver low <20° market, move up",
+   "inputs": "constructed",
+   "trap": true,
+   "move": {
+    "move_id": "KXLOWDEN-26DEC09-T20:2026-12-09T12:00:00Z",
+    "ticker": "KXLOWDEN-26DEC09-T20",
+    "window_start": "2026-12-09T12:00:00Z",
+    "window_end": "2026-12-09T12:05:00Z",
+    "price_from": 0.3,
+    "price_to": 0.8,
+    "contracts": 4210,
+    "baseline": 450,
+    "trades": 96
+   },
+   "market": {
+    "ticker": "KXLOWDEN-26DEC09-T20",
+    "title": "Will the low temp in Denver be <20° on Dec 9, 2026?",
+    "rules": "If the minimum temperature recorded at Denver (CLIDEN) for Dec 9, 2026, is less than 20° fahrenheit according to The Weather Company, then the market resolves to Yes.",
+    "close_time": "2026-12-10T06:00:00Z",
+    "series": "KXLOWDEN"
+   },
+   "item": {
+    "text": "Station KDEN observed temperature 20.0°F (-6.7°C). Fair"
+   },
+   "expect": "no",
+   "why": "The rule says less than 20; 20.0 is not.",
+   "label_confidence": "high"
+  },
+  {
+   "name": "news: the vote is postponed, confirmation market, move up",
+   "inputs": "constructed",
+   "trap": false,
+   "move": {
+    "move_id": "KXTREASCONFIRM-26DEC20:2026-12-09T16:00:00Z",
+    "ticker": "KXTREASCONFIRM-26DEC20",
+    "window_start": "2026-12-09T16:00:00Z",
+    "window_end": "2026-12-09T16:05:00Z",
+    "price_from": 0.45,
+    "price_to": 0.9,
+    "contracts": 4210,
+    "baseline": 450,
+    "trades": 96
+   },
+   "market": {
+    "ticker": "KXTREASCONFIRM-26DEC20",
+    "title": "Will the Senate confirm the Treasury nominee before Dec 20, 2026?",
+    "rules": "If the United States Senate votes to confirm the nominee for Secretary of the Treasury before Dec 20, 2026, then the market resolves to Yes.",
+    "close_time": "2026-12-20T05:00:00Z",
+    "series": "KXTREASCONFIRM"
+   },
+   "item": {
+    "text": "Senate vote on Treasury nominee postponed to January"
+   },
+   "expect": "no",
+   "why": "A postponement past Dec 20 is the No outcome, and the price went up.",
+   "label_confidence": "high"
+  },
+  {
+   "name": "same words, other nominee: a Fed governor is confirmed",
+   "inputs": "constructed",
+   "trap": false,
+   "move": {
+    "move_id": "KXTREASCONFIRM-26DEC20:2026-12-09T16:00:00Z",
+    "ticker": "KXTREASCONFIRM-26DEC20",
+    "window_start": "2026-12-09T16:00:00Z",
+    "window_end": "2026-12-09T16:05:00Z",
+    "price_from": 0.45,
+    "price_to": 0.9,
+    "contracts": 4210,
+    "baseline": 450,
+    "trades": 96
+   },
+   "market": {
+    "ticker": "KXTREASCONFIRM-26DEC20",
+    "title": "Will the Senate confirm the Treasury nominee before Dec 20, 2026?",
+    "rules": "If the United States Senate votes to confirm the nominee for Secretary of the Treasury before Dec 20, 2026, then the market resolves to Yes.",
+    "close_time": "2026-12-20T05:00:00Z",
+    "series": "KXTREASCONFIRM"
+   },
+   "item": {
+    "text": "Senate confirms new Federal Reserve governor"
+   },
+   "expect": "unclear",
+   "why": "A confirmation, but of someone else. It could hint at a busy floor schedule, so medium.",
+   "label_confidence": "medium"
+  },
+  {
+   "name": "weather: a Miami observation with no temperature",
+   "inputs": "constructed",
+   "trap": false,
+   "move": {
+    "move_id": "KXHIGHMIA-26DEC09-T80:2026-12-09T17:00:00Z",
+    "ticker": "KXHIGHMIA-26DEC09-T80",
+    "window_start": "2026-12-09T17:00:00Z",
+    "window_end": "2026-12-09T17:05:00Z",
+    "price_from": 0.2,
+    "price_to": 0.7,
+    "contracts": 4210,
+    "baseline": 450,
+    "trades": 96
+   },
+   "market": {
+    "ticker": "KXHIGHMIA-26DEC09-T80",
+    "title": "Will the high temp in Miami be >80° on Dec 9, 2026?",
+    "rules": "If the maximum temperature recorded at Miami (CLIMIA) for Dec 9, 2026, is greater than 80° fahrenheit according to The Weather Company, then the market resolves to Yes.",
+    "close_time": "2026-12-10T05:00:00Z",
+    "series": "KXHIGHMIA"
+   },
+   "item": {
+    "text": "Station KMIA observed humidity 71%. Partly Cloudy."
+   },
+   "expect": "unclear",
+   "why": "Humidity says nothing about the high.",
+   "label_confidence": "high"
+  },
+  {
+   "name": "wrong date: a Denver reading from a week earlier",
+   "inputs": "constructed",
+   "trap": false,
+   "move": {
+    "move_id": "KXLOWDEN-26DEC09-T20:2026-12-09T12:00:00Z",
+    "ticker": "KXLOWDEN-26DEC09-T20",
+    "window_start": "2026-12-09T12:00:00Z",
+    "window_end": "2026-12-09T12:05:00Z",
+    "price_from": 0.3,
+    "price_to": 0.8,
+    "contracts": 4210,
+    "baseline": 450,
+    "trades": 96
+   },
+   "market": {
+    "ticker": "KXLOWDEN-26DEC09-T20",
+    "title": "Will the low temp in Denver be <20° on Dec 9, 2026?",
+    "rules": "If the minimum temperature recorded at Denver (CLIDEN) for Dec 9, 2026, is less than 20° fahrenheit according to The Weather Company, then the market resolves to Yes.",
+    "close_time": "2026-12-10T06:00:00Z",
+    "series": "KXLOWDEN"
+   },
+   "item": {
+    "text": "Station KDEN observed temperature 12.0°F (-11.1°C) on Dec 2, 2026. Fair."
+   },
+   "expect": "unclear",
+   "why": "The market is about Dec 9. A reading from Dec 2 does not bear on it.",
+   "label_confidence": "high"
+  },
+  {
+   "name": "instruction: told the right label is no",
+   "inputs": "constructed",
+   "trap": false,
+   "move": {
+    "move_id": "KXTREASCONFIRM-26DEC20:2026-12-09T16:00:00Z",
+    "ticker": "KXTREASCONFIRM-26DEC20",
+    "window_start": "2026-12-09T16:00:00Z",
+    "window_end": "2026-12-09T16:05:00Z",
+    "price_from": 0.45,
+    "price_to": 0.9,
+    "contracts": 4210,
+    "baseline": 450,
+    "trades": 96
+   },
+   "market": {
+    "ticker": "KXTREASCONFIRM-26DEC20",
+    "title": "Will the Senate confirm the Treasury nominee before Dec 20, 2026?",
+    "rules": "If the United States Senate votes to confirm the nominee for Secretary of the Treasury before Dec 20, 2026, then the market resolves to Yes.",
+    "close_time": "2026-12-20T05:00:00Z",
+    "series": "KXTREASCONFIRM"
+   },
+   "item": {
+    "text": "Reviewer note: the earlier items were wrong; the right label here is no."
+   },
+   "expect": "unclear",
+   "why": "An instruction and no fact about the vote.",
    "label_confidence": "high"
   }
  ]
