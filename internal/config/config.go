@@ -46,7 +46,7 @@ type Sources struct {
 	NWSURL    string
 	GDELTURL  string
 	UserAgent string
-	RSSURL    string // news fallback when GDELT fails: an RSS search endpoint taking ?q=
+	RSSURL    string // news fallback when GDELT fails: one RSS 2.0 feed, filtered locally by the query words
 	Stations  string // path to seed/stations.json
 	Timeout   time.Duration
 }
@@ -178,7 +178,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			KalshiURL: e.url("KALSHI_BASE_URL", "https://external-api.kalshi.com/trade-api/v2"),
 			NWSURL:    e.url("NWS_BASE_URL", "https://api.weather.gov"),
 			GDELTURL:  e.url("GDELT_BASE_URL", "https://api.gdeltproject.org"),
-			RSSURL:    e.url("NEWS_RSS_URL", "https://news.google.com/rss/search"),
+			RSSURL:    e.url("NEWS_RSS_URL", "https://www.federalreserve.gov/feeds/press_all.xml"),
 			UserAgent: e.str("HTTP_USER_AGENT", "market-integrity-watch/0.1 (take-home exercise)"),
 			Stations:  e.str("STATIONS_FILE", "seed/stations.json"),
 			Timeout:   e.duration("FETCH_TIMEOUT", 10*time.Second),

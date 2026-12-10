@@ -1,6 +1,6 @@
-// News headlines as evidence items: GDELT DOC article list first, one RSS search feed when GDELT fails.
+// News headlines as evidence items: GDELT DOC article list first, one fixed RSS feed (filtered by the query words) when GDELT fails.
 // Queries are cleaned to plain words; requests are spaced 5 s apart as GDELT asks.
-// Best-effort: if both sources fail the error surfaces as incomplete evidence.
+// Best-effort: whenever GDELT fails the error surfaces as incomplete evidence, with or without fallback items.
 
 package evidence
 
@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/market"
+	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/retry"
 )
 
 const gdeltTime = "20060102150405"
@@ -34,11 +36,10 @@ func (c *Client) news(ctx context.Context, query string, from, to time.Time) ([]
 		return items, err
 	}
 	// GDELT refused or failed (it rate-limits hard). An empty GDELT answer is an answer and does not come here.
+	// The fallback feed is one publisher, not a news search, so its items are returned together with the
+	// GDELT error: the evidence stays incomplete, which rules out "unexplained" on what one feed happens to hold.
 	items, rerr := c.rss(ctx, q, from, to)
-	if rerr != nil {
-		return nil, errors.Join(err, rerr)
-	}
-	return items, nil
+	return items, errors.Join(err, rerr)
 }
 
 func (c *Client) gdelt(ctx context.Context, q string, from, to time.Time) ([]market.Item, error) {
@@ -70,14 +71,17 @@ func (c *Client) gdelt(ctx context.Context, q string, from, to time.Time) ([]mar
 	return lastN(items, maxItems), nil
 }
 
-// rss asks the fallback feed for the same words. Only the configured host is called: links inside the
-// feed are stored for display and never dialled. The published time is the publisher's claim, so an
-// item dated outside the window we asked about, or after now, is dropped.
+// rss reads the fallback feed and keeps the items that share a word with the query. Only the configured
+// URL is called: links inside the feed are stored for display and never dialled. An item dated outside
+// the window we asked about, or after now, is dropped.
 func (c *Client) rss(ctx context.Context, q string, from, to time.Time) ([]market.Item, error) {
-	v := url.Values{"q": {q + " when:2d"}, "hl": {"en-US"}, "gl": {"US"}, "ceid": {"US:en"}}
+	u, err := url.Parse(c.cfg.RSSURL)
+	if err != nil {
+		return nil, retry.Permanent(fmt.Errorf("evidence: rss: %w", err))
+	}
 	var items []market.Item
-	err := c.get(ctx, c.cfg.RSSURL+"?"+v.Encode(), "application/rss+xml, application/xml", func(r io.Reader) (err error) {
-		items, err = parseRSS(r, from, to)
+	err = c.get(ctx, c.cfg.RSSURL, "application/rss+xml, application/xml, text/xml", func(r io.Reader) (err error) {
+		items, err = parseRSS(r, u.Host, q, from, to)
 		return err
 	})
 	if err != nil {
@@ -86,32 +90,37 @@ func (c *Client) rss(ctx context.Context, q string, from, to time.Time) ([]marke
 	return items, nil
 }
 
-// parseRSS reads RSS 2.0 items: title, link, pubDate, source. The HTML description is ignored.
+// parseRSS reads RSS 2.0 items: title, link, pubDate, category. The description is ignored.
 // encoding/xml resolves no external entities and the reader is already size-capped.
-func parseRSS(r io.Reader, from, to time.Time) ([]market.Item, error) {
+// shortcut: an item matches when its title or category contains any query word of 4+ letters, so a
+// release that words the same event differently is missed; use a searchable source when recall matters.
+func parseRSS(r io.Reader, source, q string, from, to time.Time) ([]market.Item, error) {
 	var feed struct {
 		Items []struct {
-			Title   string `xml:"title"`
-			Link    string `xml:"link"`
-			PubDate string `xml:"pubDate"`
-			Source  string `xml:"source"`
+			Title    string `xml:"title"`
+			Link     string `xml:"link"`
+			PubDate  string `xml:"pubDate"`
+			Category string `xml:"category"`
 		} `xml:"channel>item"`
 	}
 	if err := xml.NewDecoder(r).Decode(&feed); err != nil {
 		return nil, fmt.Errorf("decode: %w", err)
 	}
+	var words []string
+	for _, w := range strings.Fields(strings.ToLower(q)) {
+		if len(w) >= 4 {
+			words = append(words, w)
+		}
+	}
 	items := make([]market.Item, 0, len(feed.Items))
 	for _, it := range feed.Items {
 		t, ok := pubDate(strings.TrimSpace(it.PubDate))
 		title := strings.TrimSpace(it.Title)
-		if !ok || title == "" || t.Before(from) || t.After(to) {
+		hay := strings.ToLower(title + " " + it.Category)
+		if !ok || title == "" || t.Before(from) || t.After(to) || !slices.ContainsFunc(words, func(w string) bool { return strings.Contains(hay, w) }) {
 			continue
 		}
-		src := strings.TrimSpace(it.Source)
-		if src == "" {
-			src = "rss"
-		}
-		items = append(items, market.Item{Source: src, URL: it.Link, Time: t.UTC(), Text: title})
+		items = append(items, market.Item{Source: source, URL: strings.TrimSpace(it.Link), Time: t.UTC(), Text: title})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Time.Before(items[j].Time) })
 	return lastN(items, maxItems), nil

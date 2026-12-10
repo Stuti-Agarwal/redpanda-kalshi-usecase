@@ -97,7 +97,7 @@ Kalshi REST ─► ingest_trades (Connect: poll, cursor, filter, project, route)
 2. **Enrich**: fetch the market's title, rules and close time from Kalshi. The trade feed has none of these.
 3. **Stop early** if the move ended within 10 minutes of market close: label `expected`, no model call.
 4. **Route** (model call): `weather`, `news` or `none`, plus a news query. Invalid output is retried once, then defaults to `news`.
-5. **Enrich**: fetch NWS station observations or GDELT headlines, each with the source's timestamp and our own fetch time. If GDELT refuses or fails, the same search words go to one RSS feed (Google News search); if both fail the evidence is marked incomplete.
+5. **Enrich**: fetch NWS station observations or GDELT headlines, each with the source's timestamp and our own fetch time. If GDELT refuses or fails, the worker reads one fixed RSS feed instead (Federal Reserve Board press releases by default) and keeps the items that share a word with the search. That feed is one publisher, not a news search, so the evidence is still marked incomplete: a release before the move can support `explained`, but nothing found there can make a move `unexplained`.
 6. **Extract** (model call, up to two repair retries): the model cites evidence items by id with an exact quote. A quote that is not text from the cited item drops the citation.
 7. **Decide** by rule, on the timestamps recorded at fetch: supporting evidence before the window start → `explained`; only after → `unexplained`; none, or a source failed → `needs_review`.
 8. **Confidence** from quote coverage, the model's self-report, evidence completeness and timestamp margin. Below 0.5 send to review. From 0.5, and for **every** `explained` label whatever its score, run a second extraction with the evidence in reverse order and publish only if it reaches the same label; otherwise send to review. Only `unexplained` at 0.8 or above publishes on one pass.
@@ -129,8 +129,8 @@ Repository layout:
 | Model is down, still loading, or not yet pulled | After three failed calls the circuit breaker opens and the worker stops taking moves. They wait in `kalshi.moves` (7-day retention). One move probes every 30 s | No |
 | Model returns invalid JSON or an unverifiable quote | Up to two retries with the errors fed back. Then the finding is stored as `extraction_failed` / `needs_review`. It is not dead-lettered: it is a content failure | No |
 | Model writes an accusing summary ("manipulation", "insider", ...) | Rejected and retried; if it persists, replaced by a neutral rule-written sentence | No |
-| GDELT refuses or fails | The same search goes to the RSS fallback. Items dated outside the window asked for, or in the future, are dropped | No |
-| NWS fails, or GDELT and the RSS fallback both fail | The finding is marked `evidence_complete: false`, which rules out `unexplained`. It becomes `needs_review` and gets a second look after an hour | No, but that move is less useful |
+| GDELT refuses or fails | The worker reads the fallback feed and keeps items that match a query word and are dated inside the window. The evidence is still marked `evidence_complete: false`, so the finding can be `explained` (after the second pass) or `needs_review`, never `unexplained` | No, but news outside that one feed is not seen |
+| NWS fails, or GDELT and the fallback feed both fail | The finding is marked `evidence_complete: false`, which rules out `unexplained`. It becomes `needs_review` and gets a second look after an hour | No, but that move is less useful |
 | Kalshi market lookup fails | Three tries with backoff, then the move goes to `kalshi.dlq` with the error and source offset. `make replay-dlq` puts it back | No |
 | Worker crashes after producing a finding, before committing the offset | The move is delivered again. The seen-check skips it, or the same finding is written again with the same version | No |
 | Two results for one finding arrive out of order | The upsert keeps the higher version (the move's offset) | No |
@@ -159,7 +159,7 @@ All against the stub source, on 9 December 2026. The stack runs below used a loc
 | `make replay-dlq` command | Copied the DLQ record back to `kalshi.moves` |
 | Default model, real calls on the Mac's Ollama | With `reasoning_effort: "none"`: non-empty JSON, 0 characters of reasoning, 29 to 34 completion tokens. With the field not sent: about 560 characters of reasoning first, 171 to 179 tokens |
 | `docker compose config` with no `.env` | Resolves; the pull and the worker both get `nemotron-3-nano:4b` |
-| News fallback, live | GDELT timed out; the RSS feed returned 30 headlines inside the six-hour window asked for, each with published time and our fetch time |
+| News fallback, live | GDELT timed out; the Federal Reserve feed returned the two releases of 9 December 19:00 GMT (FOMC statement, economic projections) for the query "Federal Reserve interest rates", each with published time and our fetch time, together with the GDELT error |
 | `make live-check` against the stub | `OK` on a clean page; on a page holding the stub's deliberately malformed trade it reported the missing fields and one dropped trade |
 | Remove each new rule, expect a failing test (9 rules: second pass for `explained`, out-of-window feed items, unreadable zone names, the fallback itself, the fetch timestamp, `reasoning_effort` in the request, its default for the default model, the URL cap) | Each one failed a named test |
 
@@ -168,12 +168,37 @@ One thing these runs showed about model quality: the stand-in model marked a 51.
 ## What is not verified
 
 - **The live Kalshi API.** Blocked on the build network, and the block was not worked around. Field names, the `min_ts` and `cursor` parameters and newest-first ordering are taken from recorded samples and the public docs. `make live-check` tests exactly these; it has only been run against the stub (where it reports `OK`, and correctly flags the stub's deliberately malformed trade) and against the blocked network (where it reports `request failed`).
-- **A live GDELT reply.** GDELT answered HTTP 429 or timed out on every attempt during the build. The parser is tested against the documented shape. The RSS fallback **was** run live: with GDELT timing out, it returned 30 in-window headlines.
-- **The RSS fallback's terms of use.** The Google News feed states it is for personal, non-commercial use in a feed reader. It is here to keep the demo working when GDELT refuses; a customer deployment needs a licensed news source (see below).
-- **Published times in the RSS feed** are the publisher's claim. We record our own fetch time next to each, and drop items dated in the future, but for a move that happened before we fetched, we cannot prove a headline was public at the time it claims.
+- **A live GDELT reply.** GDELT answered HTTP 429 or timed out on every attempt during the build. The parser is tested against the documented shape. The fallback feed **was** run live.
+- **News beyond the Federal Reserve when GDELT is down.** The fallback covers one publisher. See "News fallback" below for why, and what it costs.
+- **Published times in the fallback feed** are the publisher's statement. For Federal Reserve releases they are the scheduled release time. We record our own fetch time next to each and drop items dated in the future.
 - **The default model inside Docker.** The benchmark and the `reasoning_effort` check ran on the Mac's own Ollama. The compose Ollama container has not been run with `nemotron-3-nano:4b`.
 - **The station table** in `seed/stations.json` (series ticker → NWS station) is from memory of Kalshi's weather series and needs checking.
 - **CI** (`.github/workflows/ci.yml`) has not run.
+
+## News fallback: source, terms and limits
+
+GDELT is the news source. Its terms (<https://www.gdeltproject.org/about.html>): "all datasets released by the GDELT Project are available for unlimited and unrestricted use for any academic, commercial, or governmental use of any kind without fee." Any use "must include a citation to the GDELT Project and a link to this website". Its search API rate-limits hard, so a fallback exists.
+
+The fallback is the Federal Reserve Board's press-release feed, `https://www.federalreserve.gov/feeds/press_all.xml` (`NEWS_RSS_URL`). Its terms (<https://www.federalreserve.gov/disclaimer.htm>): "Unless otherwise indicated, information on Board's website is in the public domain and may be copied and distributed without permission. Please cite to the Board as the source of the information." Findings carry the feed's host as the source of each item.
+
+Limits:
+
+- It is a list of the latest 20 releases, not a search. The worker keeps an item when its title or category contains any query word of four or more letters. A release that words the event differently is missed, and a loose word can match an unrelated release (the model then has to ignore it).
+- It only knows Federal Reserve news. For a politics, sports or company market it returns nothing, and the finding is `needs_review`.
+- Because of both, evidence from the fallback never counts as complete.
+
+Other sources that were checked on 10 December 2026 and not used:
+
+| Source | Query or list | Terms | Reachable from the build network | Why not |
+|---|---|---|---|---|
+| Google News RSS search | Query | The feed itself says: "made available solely for the purpose of rendering Google News results within a personal feed reader for personal, non-commercial use. Any other use of the feed is expressly prohibited." | Yes | Forbidden. Was the default for one commit; removed |
+| Bing News RSS search | Query | The feed itself says: "may not be used ... for any purpose other than rendering Bing results within an RSS aggregator for your personal, non-commercial use." | Yes | Forbidden |
+| Wikinews (MediaWiki API) | Query | CC BY 4.0, "Contributions must be attributed to Wikinews" (<https://en.wikinews.org/wiki/Wikinews:Copyright>) | Yes | The newest published article is "Wikimedia Foundation closes Wikinews after 21 years", 3 May 2026. No current news |
+| GDELT 15-minute files (`data.gdeltproject.org/gdeltv2/`) | List | Same GDELT terms as above: permitted | Yes | The file with article titles is about 5 MB zipped every 15 minutes: a six-hour window is some 120 MB per move, far over the 2 MB cap. The right fix for general news, but as an ingest stream, not a per-move fetch |
+| GDELT DOC API, other modes | Query | Permitted | 429, same limiter as the mode already used | No gain |
+| SEC press releases RSS | List | Not read: `sec.gov/privacy` and the developer page answered 403 "Request Rate Threshold Exceeded" after three requests | Feed yes, terms no | Terms could not be read from here |
+| BLS latest RSS | List | Not read | No: 403 Access Denied | Unreachable |
+| The Guardian Open Platform | Query | Not read | 401 "No API key found in request" | Needs a key |
 
 ## What is missing before a customer could use it
 

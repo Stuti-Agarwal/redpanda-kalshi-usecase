@@ -67,7 +67,6 @@ func New(cfg config.Sources) (*Client, error) {
 	cfg.KalshiURL = strings.TrimRight(cfg.KalshiURL, "/")
 	cfg.NWSURL = strings.TrimRight(cfg.NWSURL, "/")
 	cfg.GDELTURL = strings.TrimRight(cfg.GDELTURL, "/")
-	cfg.RSSURL = strings.TrimRight(cfg.RSSURL, "/")
 	return &Client{
 		cfg: cfg, stations: stations, markets: map[string]cachedMarket{},
 		hc: &http.Client{Timeout: cfg.Timeout, CheckRedirect: sameHost},

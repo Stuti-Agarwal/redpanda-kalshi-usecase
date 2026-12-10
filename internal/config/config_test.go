@@ -62,7 +62,7 @@ func TestWorkerRejectsBadValuesByName(t *testing.T) {
 		"HANDLER_ATTEMPTS":     "0",
 		"LLM_BASE_URL":         "ollama:11434",
 		"LLM_REASONING_EFFORT": "off",
-		"NEWS_RSS_URL":         "news.google.com/rss",
+		"NEWS_RSS_URL":         "feeds.example/rss",
 		"KALSHI_BASE_URL":      "file:///etc/passwd",
 	} {
 		_, err := LoadWorker(getenv(with(map[string]string{key: val})))
