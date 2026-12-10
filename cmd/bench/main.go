@@ -71,12 +71,14 @@ type timed struct {
 	calls     int
 	validJSON int
 	seconds   float64
+	each      []float64 // seconds of every call
 }
 
 func (t *timed) Complete(ctx context.Context, system, user string, schema []byte) (string, error) {
 	start := time.Now()
 	out, err := t.inner.Complete(ctx, system, user, schema)
 	t.seconds += time.Since(start).Seconds()
+	t.each = append(t.each, time.Since(start).Seconds())
 	t.calls++
 	if _, perr := explain.ParseJSON[map[string]any](out); err == nil && perr == nil {
 		t.validJSON++
@@ -90,24 +92,32 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	repeats := fs.Int("n", 1, "runs per case")
 	timeout := fs.Duration("timeout", 3*time.Minute, "per model call")
 	verify := fs.String("verify", "", "run only the verify question over this file (eval/verify_cases.json) instead of the pipeline")
+	route := fs.Bool("route", false, "run only the route step over -cases instead of the pipeline")
+	sysOne := fs.Bool("systemone", false, "the models are decision models: ask through Ollama's /v1/systemone instead of chat (with -verify or -route)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	models := fs.Args()
 	if len(models) == 0 {
-		return fmt.Errorf("usage: bench [-n runs] [-cases file | -verify file] MODEL [MODEL...]   (LLM_BASE_URL and LLM_API_KEY from env)")
+		return fmt.Errorf("usage: bench [-n runs] [-cases file | -verify file | -route] [-systemone] MODEL [MODEL...]   (LLM_BASE_URL and LLM_API_KEY from env)")
 	}
 	base := getenv("LLM_BASE_URL")
 	if base == "" {
 		base = "http://localhost:11434/v1"
 	}
 	client := func(name string) explain.LLM {
+		if *sysOne {
+			return systemOne{url: strings.TrimRight(base, "/") + "/systemone", model: name, hc: &http.Client{Timeout: *timeout}}
+		}
 		cfg := config.LLM{BaseURL: base, Model: name, APIKey: getenv("LLM_API_KEY"), ReasoningEffort: getenv("LLM_REASONING_EFFORT"), MaxTokens: benchMaxTokens}
 		cfg.ReasoningEffort = config.Effort(cfg) // the same default the worker applies
 		return llm.New(cfg, &http.Client{Timeout: *timeout}, nil)
 	}
 	if *verify != "" {
 		return runVerify(ctx, *verify, *repeats, models, client, out)
+	}
+	if *sysOne && !*route {
+		return fmt.Errorf("-systemone needs -verify or -route: a decision model cannot run the extraction")
 	}
 	raw, err := os.ReadFile(*casesPath)
 	if err != nil {
@@ -118,6 +128,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 		return fmt.Errorf("%s: %w", *casesPath, err)
 	}
 	cases := file.Cases
+	if *route {
+		return runRoute(ctx, cases, *repeats, models, client, out)
+	}
 	// The same defaults the worker uses, so the numbers describe the shipped behaviour.
 	opts := explain.Options{
 		Thresholds: explain.Thresholds{Publish: 0.8, Verify: 0.5},

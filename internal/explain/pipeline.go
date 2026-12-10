@@ -96,7 +96,7 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 	}
 
 	// Step 1: route.
-	kind, query, calls, err := p.route(ctx, m)
+	kind, query, calls, err := Route(ctx, p.d.LLM, m)
 	f.ModelCalls = calls
 	if err != nil {
 		return f, false, err
