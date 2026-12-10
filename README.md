@@ -24,6 +24,8 @@ The first start pulls the model into a Docker volume, so it takes a while. The w
 | `gemma4:e2b` | 10 | 100% | 5/5 | 15.1 |
 | `qwen3.5:4b` | 10 | 80% | 3/5 | 70.3 (two calls timed out at 4 minutes) |
 
+Run again after this branch's changes (`reasoning_effort: "none"`, second pass for every `explained`), same machine: `nemotron-3-nano:4b` made 12 calls, 100% valid JSON, 5/5 cases passed with no repairs, **1.4 seconds per call**. The other two models were not re-run.
+
 `nemotron-3-nano:4b` is a thinking model. If thinking uses up the token budget it returns empty content, so for this model the worker sends `reasoning_effort: "none"` unless `LLM_REASONING_EFFORT` says otherwise. For any other model the field is sent only when `LLM_REASONING_EFFORT` is set, because not every OpenAI-compatible server accepts it.
 
 **Offline or blocked network.** The default source is the live Kalshi API, which needs no key. To run on scripted data instead (three markets, one of which jumps on a schedule), add this to `.env`:
@@ -113,7 +115,7 @@ Repository layout:
 | `connect/` | `resources.yaml` (cursor cache, rate limit), `streams/` (ingest, sink, recheck), `mappings/` (trade filter and projection), `tests/` (unit tests for that mapping), `live_check.yaml` (the first-live-run smoke check) |
 | `db/` | Schema and the init script that creates three least-privilege roles |
 | `seed/` | Weather-station table and benchmark cases (see `seed/README.md`) |
-| `docs/tradeoffs.md` | Each tradeoff taken: the choice, the alternative, and when the alternative wins |
+| `docs/TRADEOFFS.md` | Each tradeoff taken: the choice, the alternative, and when the alternative wins |
 
 ## What happens when something fails
 
@@ -184,7 +186,7 @@ One thing these runs showed about model quality: the stand-in model marked a 51.
 
 ## Write-up
 
-The three sections below are written by hand by the author. `docs/tradeoffs.md` holds the raw material.
+The three sections below are written by hand by the author. `docs/TRADEOFFS.md` holds the raw material.
 
 ### Tradeoffs
 
