@@ -200,6 +200,7 @@ services:
       VERIFY_BASE_URL: ${VERIFY_BASE_URL:-}
       VERIFY_MODEL: ${VERIFY_MODEL:-}
       VERIFY_API_KEY: ${VERIFY_API_KEY:-}
+      VERIFY_REASONING_EFFORT: ${VERIFY_REASONING_EFFORT:-}
       KALSHI_BASE_URL: ${KALSHI_BASE_URL:-https://external-api.kalshi.com/trade-api/v2}
       HTTP_USER_AGENT: ${HTTP_USER_AGENT:-market-integrity-watch/0.1 (take-home exercise)}
       STATIONS_FILE: /app/seed/stations.json

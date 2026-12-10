@@ -133,3 +133,41 @@ func TestBreaker(t *testing.T) {
 		t.Fatal("did not close after a successful probe")
 	}
 }
+
+func TestVerifierGetsItsOwnReasoningEffort(t *testing.T) {
+	// From env to the wire: a main model with thinking off and a verifier with thinking on.
+	efforts := map[string]any{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		json.NewDecoder(r.Body).Decode(&req)
+		efforts[req["model"].(string)] = req["reasoning_effort"]
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"{}"}}]}`)
+	}))
+	defer srv.Close()
+	env := map[string]string{"DATABASE_URL": "postgres://u:p@db:5432/x", "LLM_BASE_URL": srv.URL + "/v1",
+		"VERIFY_MODEL": "checker", "VERIFY_REASONING_EFFORT": "medium"}
+	load := func() config.Worker {
+		cfg, err := config.LoadWorker(func(k string) string { return env[k] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		New(cfg.LLM, srv.Client(), nil).Complete(context.Background(), "s", "u", []byte(`{}`))
+		New(cfg.Verify, srv.Client(), nil).Complete(context.Background(), "s", "u", []byte(`{}`))
+		return cfg
+	}
+	load()
+	if efforts[config.DefaultModel] != "none" || efforts["checker"] != "medium" {
+		t.Fatalf("reasoning_effort by model: %v", efforts)
+	}
+	// Unset, the verifier takes the main model's setting, as before.
+	delete(env, "VERIFY_REASONING_EFFORT")
+	env["LLM_REASONING_EFFORT"] = "low"
+	load()
+	if efforts[config.DefaultModel] != "low" || efforts["checker"] != "low" {
+		t.Fatalf("inherited reasoning_effort: %v", efforts)
+	}
+	env["VERIFY_REASONING_EFFORT"] = "loud"
+	if _, err := config.LoadWorker(func(k string) string { return env[k] }); err == nil {
+		t.Fatal("an unknown VERIFY_REASONING_EFFORT was accepted")
+	}
+}

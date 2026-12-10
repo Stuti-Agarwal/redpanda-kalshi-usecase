@@ -205,14 +205,18 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		BaseURL: firstNonEmpty(e.opt("VERIFY_BASE_URL"), c.LLM.BaseURL),
 		Model:   firstNonEmpty(e.opt("VERIFY_MODEL"), c.LLM.Model),
 		APIKey:  firstNonEmpty(e.opt("VERIFY_API_KEY"), c.LLM.APIKey),
-		Timeout: c.LLM.Timeout, ReasoningEffort: c.LLM.ReasoningEffort, MaxTokens: c.LLM.MaxTokens,
+		Timeout: c.LLM.Timeout, MaxTokens: c.LLM.MaxTokens,
+		// Its own setting, so a thinking verifier can sit next to a main model with thinking off. Unset: the main model's.
+		ReasoningEffort: firstNonEmpty(e.opt("VERIFY_REASONING_EFFORT"), c.LLM.ReasoningEffort),
 	}
 	c.LLM.ReasoningEffort = Effort(c.LLM)
 	c.Verify.ReasoningEffort = Effort(c.Verify)
-	switch c.LLM.ReasoningEffort {
-	case "", "none", "minimal", "low", "medium", "high":
-	default:
-		e.check(false, "LLM_REASONING_EFFORT must be empty, none, minimal, low, medium or high")
+	for _, effort := range []string{c.LLM.ReasoningEffort, c.Verify.ReasoningEffort} {
+		switch effort {
+		case "", "none", "minimal", "low", "medium", "high":
+		default:
+			e.check(false, "LLM_REASONING_EFFORT and VERIFY_REASONING_EFFORT must be empty, none, minimal, low, medium or high")
+		}
 	}
 	e.check(c.Thresholds.Verify > 0 && c.Thresholds.Verify < c.Thresholds.Publish && c.Thresholds.Publish <= 1,
 		"need 0 < CONF_VERIFY < CONF_PUBLISH <= 1")

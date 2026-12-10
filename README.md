@@ -49,7 +49,7 @@ What the run shows, and what it does not. The answers are a draft nobody has rev
 
 Where the candidates came from: the Ollama library's newest-first listing and each model's library page, read on 10 December 2026. `lfm3:1.7b` (1.7 GB, tools and thinking, LFM Open License v1.0; the page does not name a publisher) and `bonsai-2` (4b is 1.6 GB, 9b is 3.2 GB, Apache 2.0, from Prism ML; the page does not say what it is derived from) were both listed as updated one month ago. `qwen3.5:4b` (4.0 GB) was already on the machine. Left out: `d3` and `pplx-decider-flash`, which answer yes/no questions but only through a different endpoint than the chat API this worker speaks, and at 5.6 GB; `mimo-v2.6` (6.6 GB or more); anything from IBM.
 
-To use one: set `VERIFY_MODEL` (and `VERIFY_BASE_URL` if it is served elsewhere). A thinking model used here gets `reasoning_effort` only if `LLM_REASONING_EFFORT` is set, and that setting applies to the main model too; there is no separate setting for the verify model yet.
+To use one: set `VERIFY_MODEL` (and `VERIFY_BASE_URL` if it is served elsewhere). `VERIFY_REASONING_EFFORT` sets `reasoning_effort` for this model alone, so a verifier with thinking on can sit next to a main model with thinking off; unset, it uses `LLM_REASONING_EFFORT`.
 
 **Offline or blocked network.** The default source is the live Kalshi API, which needs no key. To run on scripted data instead (three markets, one of which jumps on a schedule), add this to `.env`:
 
