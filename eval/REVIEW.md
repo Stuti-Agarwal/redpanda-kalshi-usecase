@@ -56,3 +56,23 @@ These are the doubts I had while labelling. None was changed after seeing model 
 4. **Case 15 (route none).** The label does not depend on the route (a `news` route with no items also gives `needs_review`), but the expected route `none` rests on one example in the route prompt.
 5. **Case 16 (awkward text to quote).** The inputs cannot force a bad quote; they only make one likely. The code path that drops an invented quote is tested in `internal/explain`, not here.
 6. **Status for every `explained` case** assumes the second pass agrees. A `review` status there is the pipeline being cautious, not necessarily a wrong answer.
+
+## First score reading
+
+One run, 10 December 2026, `nemotron-3-nano:4b` on the Mac's Ollama with `reasoning_effort: none`, against the draft labels exactly as committed before the run:
+
+| Field | Agreement with the draft |
+|---|---|
+| Route | 15/16 |
+| Label | 15/16 (none by an acceptable alternative) |
+| Status | 15/15 (scored only where the label is the expected one) |
+| Citations | 15/16 |
+
+32 model calls, 100% valid JSON, no `extraction_failed`. Another session's model was loaded on the same Ollama during the run, so the 3.1 seconds per call is not a clean timing.
+
+The two disagreements:
+
+- **Case 6** (a move down that the readings support): the pipeline said `needs_review` with no citation; the draft says `explained`. This is already on the recheck list (item 3). The label was not changed.
+- **Case 15** (route none): the model routed to `news`; the draft says `none`. The label still came out `needs_review`. Also on the recheck list (item 4).
+
+One run of 16 cases is a smoke reading, not a measurement: a single case is six points of accuracy, and the model is not deterministic across runs.
