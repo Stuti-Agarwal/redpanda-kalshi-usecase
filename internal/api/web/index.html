@@ -23,6 +23,7 @@ nav a{margin-right:1rem}.muted{color:#555}
 <nav aria-label="Filter by label">
   <a href="/">all</a>
   {{range .Labels}}<a href="/?label={{.}}" {{if eq . $.Label}}aria-current="page"{{end}}>{{words (print .)}}</a>{{end}}
+  <a href="/?status=review">waiting for review</a>
 </nav>
 <table>
 <thead><tr><th>Window start</th><th>Market</th><th>Move</th><th>Label</th><th>Status</th><th>Confidence</th><th>Public info lead</th></tr></thead>
