@@ -6,6 +6,7 @@ package evidence
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -272,5 +273,66 @@ func TestStationTableIsValidated(t *testing.T) {
 	os.WriteFile(p, []byte(`{"KXHIGHNY":"../../etc"}`), 0o600)
 	if _, err := New(config.Sources{Stations: p}); err == nil {
 		t.Fatal("bad station id accepted")
+	}
+}
+
+func TestFullGDELTPageIsReportedAsTruncated(t *testing.T) {
+	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	n := gdeltMax
+	var paths []string
+	c, _ := client(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if got := r.URL.Query().Get("maxrecords"); got != "250" {
+			t.Errorf("maxrecords=%s", got)
+		}
+		arts := make([]string, n)
+		for i := range arts {
+			arts[i] = fmt.Sprintf(`{"url":"https://example.com/%d","title":"Fed headline %d","seendate":"20261209T14%02d00Z","domain":"example.com"}`, i, i, i%60)
+		}
+		fmt.Fprintf(w, `{"articles":[%s]}`, strings.Join(arts, ","))
+	}))
+	// A full page: GDELT had more than it returned, so the caller must be told the window is not covered.
+	items, err := c.Fetch(ctx, market.News, market.Market{}, "Fed rates", now.Add(-24*time.Hour), now)
+	if !errors.Is(err, ErrTruncated) || len(items) != gdeltMax {
+		t.Fatalf("err=%v items=%d", err, len(items))
+	}
+	if items[0].TimeKind != market.TimeSeen || items[0].Time.After(items[len(items)-1].Time) {
+		t.Fatalf("items must be oldest first and marked as crawler-seen: %+v", items[0])
+	}
+	if len(paths) != 1 {
+		t.Fatalf("a truncated answer is still an answer; the fallback feed must not be asked: %v", paths)
+	}
+	// One short of the cap is a complete answer.
+	n, c.lastNews = gdeltMax-1, time.Time{}
+	if items, err := c.Fetch(ctx, market.News, market.Market{}, "Fed rates", now.Add(-24*time.Hour), now); err != nil || len(items) != gdeltMax-1 {
+		t.Fatalf("err=%v items=%d", err, len(items))
+	}
+}
+
+func TestMarketDownOnlyForTransientFailures(t *testing.T) {
+	status := http.StatusServiceUnavailable
+	c, _ := client(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			return
+		}
+		fmt.Fprint(w, `{"market":{"ticker":"KXHIGHNY-26DEC08-T52","title":"t","rules_primary":"r","close_time":"2026-12-09T05:00:00Z"}}`)
+	}))
+	if c.MarketDown() {
+		t.Fatal("down before any call")
+	}
+	if _, err := c.Market(ctx, "KXHIGHNY-26DEC08-T52"); err == nil || !c.MarketDown() {
+		t.Fatalf("a 503 from the market lookup must mark it down: %v", err)
+	}
+	// A 404 is about this ticker, not about Kalshi: the record goes to the DLQ and the worker carries on.
+	status = http.StatusNotFound
+	if _, err := c.Market(ctx, "KXHIGHNY-26DEC08-T52"); !retry.IsPermanent(err) || c.MarketDown() {
+		t.Fatalf("a 404 must not pause the worker: %v down=%v", err, c.MarketDown())
+	}
+	status = http.StatusServiceUnavailable
+	c.Market(ctx, "KXHIGHNY-26DEC08-T52")
+	status = http.StatusOK
+	if _, err := c.Market(ctx, "KXHIGHNY-26DEC08-T52"); err != nil || c.MarketDown() {
+		t.Fatalf("a good answer must clear the mark: %v", err)
 	}
 }

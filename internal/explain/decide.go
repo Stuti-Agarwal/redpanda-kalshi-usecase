@@ -37,7 +37,9 @@ func Decide(mv market.Move, cites []market.Citation, complete bool, tol time.Dur
 			if c.Time.After(latestBefore) {
 				latestBefore = c.Time
 			}
-		} else if earliestAfter.IsZero() || c.Time.Before(earliestAfter) {
+		} else if c.TimeKind != market.TimeSeen && (earliestAfter.IsZero() || c.Time.Before(earliestAfter)) {
+			// A crawler's first-seen time can be hours after publication, so "seen after the move"
+			// does not show the information came after it. Such an item cannot make a move unexplained.
 			earliestAfter = c.Time
 		}
 	}

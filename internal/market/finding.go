@@ -28,7 +28,16 @@ type Item struct {
 	Time    time.Time `json:"time"`
 	Fetched time.Time `json:"fetched,omitzero"`
 	Text    string    `json:"text"`
+	// TimeKind says what Time is. A "seen" time is when a crawler first saw the page, which can be
+	// well after it was published: it can show information existed before a move, never that it did not.
+	TimeKind string `json:"time_kind,omitempty"`
 }
+
+const (
+	TimeObserved  = "observed"  // when the reading was taken (NWS)
+	TimeSeen      = "seen"      // when the crawler first saw the article (GDELT seendate)
+	TimePublished = "published" // the publisher's own release time (RSS pubDate)
+)
 
 // Citation is an evidence item the model called relevant, with a quote we verified.
 type Citation struct {

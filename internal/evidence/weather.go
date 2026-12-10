@@ -39,7 +39,7 @@ func (c *Client) weather(ctx context.Context, station string, from, to time.Time
 		}
 		cel := *p.Temperature.Value
 		items = append(items, market.Item{
-			Source: "api.weather.gov " + station, URL: u, Time: p.Timestamp.UTC(),
+			Source: "api.weather.gov " + station, URL: u, Time: p.Timestamp.UTC(), TimeKind: market.TimeObserved,
 			Text: fmt.Sprintf("Station %s observed temperature %.1f°F (%.1f°C). %s", station, cel*9/5+32, cel, p.Description),
 		})
 	}

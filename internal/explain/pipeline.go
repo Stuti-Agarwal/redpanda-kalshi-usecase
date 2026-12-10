@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/config"
@@ -18,6 +19,9 @@ const (
 	maxItems        = 30
 	weatherLookback = 6 * time.Hour
 	newsLookback    = 24 * time.Hour
+	// lookahead bounds the search after the move. Without it a move explained late (a backlog, a recheck)
+	// asks for everything up to now, and the newest items crowd out the ones from before the move.
+	lookahead = 6 * time.Hour
 )
 
 type Deps struct {
@@ -104,13 +108,18 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 	if kind == market.Weather {
 		lookback = weatherLookback
 	}
-	items, ferr := p.d.Evidence.Fetch(ctx, kind, m, query, mv.WindowStart.Add(-lookback), p.o.Now())
+	to := mv.WindowEnd.Add(lookahead)
+	if now := p.o.Now(); now.Before(to) {
+		to = now
+	}
+	items, ferr := p.d.Evidence.Fetch(ctx, kind, m, query, mv.WindowStart.Add(-lookback), to)
 	if ctx.Err() != nil {
 		return f, false, ctx.Err()
 	}
 	// Evidence is best-effort: a failed source lowers confidence and blocks "unexplained", it does not fail the move.
-	f.EvidenceComplete = ferr == nil
-	items = prepare(items)
+	// So does a list we had to cut on the side before the move: "nothing before" cannot be said of items we never read.
+	items, cut := prepare(items, mv.WindowStart.Add(tolerance(kind)))
+	f.EvidenceComplete = ferr == nil && !cut
 	if len(items) == 0 {
 		f.Explanation = "No public evidence was found for this market around the move."
 		if ferr != nil {
@@ -175,12 +184,10 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 }
 
 // prepare sanitises evidence text once, so the prompt and the quote check see the same characters,
-// and gives each item the id the model must cite.
-func prepare(items []market.Item) []market.Item {
-	if len(items) > maxItems {
-		items = items[len(items)-maxItems:]
-	}
-	out := make([]market.Item, 0, len(items))
+// keeps the items nearest the move (the newest before the cut-off, the oldest after it, half the room each),
+// and gives each the id the model must cite. cutBefore reports that items before the move were left out.
+func prepare(items []market.Item, cutoff time.Time) (out []market.Item, cutBefore bool) {
+	var before, after []market.Item
 	for _, it := range items {
 		if it.Text = Sanitize(it.Text, maxItemText); it.Text == "" {
 			continue
@@ -190,10 +197,26 @@ func prepare(items []market.Item) []market.Item {
 		if len(it.URL) > maxURL {
 			it.URL = ""
 		}
-		it.ID = fmt.Sprintf("E%d", len(out)+1)
-		out = append(out, it)
+		if it.Time.After(cutoff) {
+			after = append(after, it)
+		} else {
+			before = append(before, it)
+		}
 	}
-	return out
+	byTime := func(a, b market.Item) int { return a.Time.Compare(b.Time) }
+	slices.SortStableFunc(before, byTime)
+	slices.SortStableFunc(after, byTime)
+	// Half the room each, and whatever one side does not need goes to the other.
+	keepAfter := min(len(after), maxItems/2)
+	if room := maxItems - keepAfter; len(before) > room {
+		before, cutBefore = before[len(before)-room:], true
+	}
+	after = after[:min(len(after), maxItems-len(before))]
+	out = append(before, after...)
+	for i := range out {
+		out[i].ID = fmt.Sprintf("E%d", i+1)
+	}
+	return out, cutBefore
 }
 
 // ruleSummary is the neutral sentence used when the model's summary was unusable.

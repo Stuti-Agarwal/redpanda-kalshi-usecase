@@ -98,11 +98,11 @@ Kalshi REST ─► ingest_trades (Connect: poll, cursor, filter, project, route)
 3. **Stop early** if the move ended within 10 minutes of market close: label `expected`, no model call.
 4. **Route** (model call): `weather`, `news` or `none`, plus a news query. Invalid output is retried once, then defaults to `news`.
 5. **Enrich**: fetch NWS station observations or GDELT headlines, each with the source's timestamp and our own fetch time. If GDELT refuses or fails, the worker reads one fixed RSS feed instead (Federal Reserve Board press releases by default) and keeps the items that share a word with the search. That feed is one publisher, not a news search, so the evidence is still marked incomplete: a release before the move can support `explained`, but nothing found there can make a move `unexplained`.
-6. **Extract** (model call, up to two repair retries): the model cites evidence items by id with an exact quote. A quote that is not text from the cited item drops the citation.
-7. **Decide** by rule, on the timestamps recorded at fetch: supporting evidence before the window start → `explained`; only after → `unexplained`; none, or a source failed → `needs_review`.
+6. **Extract** (model call, up to two repair retries that show the model its rejected reply and what was wrong): the model cites evidence items by id with an exact quote of at least 12 characters and says whether each supports the move. A quote that is not text from the cited item drops the citation. Where arithmetic can check `supports` it does: a temperature reading on the wrong side of the market's threshold cannot support the move, whatever the model says.
+7. **Decide** by rule, on the timestamps recorded at fetch: supporting evidence before the window start → `explained`; only after → `unexplained`; none → `needs_review`. `unexplained` needs proof of absence, so it is ruled out when a source failed, when there were more items before the move than the 15 the prompt holds, when the source returned its maximum (250 for GDELT), and for items whose only time is when a crawler first saw them (GDELT), since that can be later than publication.
 8. **Confidence** from quote coverage, the model's self-report, evidence completeness and timestamp margin. Below 0.5 send to review. From 0.5, and for **every** `explained` label whatever its score, run a second extraction with the evidence in reverse order and publish only if it reaches the same label; otherwise send to review. Only `unexplained` at 0.8 or above publishes on one pass.
 
-The model never supplies a timestamp and never picks the label.
+The model never supplies a timestamp and never picks the label. It does decide which items support the move, except where the temperature rule overrules it; the finding page says so.
 
 **API** (`cmd/api`). `GET /api/findings?label=&status=&limit=`, `GET /api/findings/{id}`, the queue page `/` and the finding page `/finding/{id}`. Read-only database role. The published port serves only these; `/healthz`, `/readyz` and `/metrics` are on a separate ops port (9090 inside the container, as for the detector and the worker) that compose does not publish.
 
@@ -129,11 +129,11 @@ Repository layout:
 | Detector restarts | Re-reads 65 minutes of trades and rebuilds its windows. Moves it emits again have the same ids and the worker skips them | No |
 | Postgres is down when a move reaches the worker | The worker's first step is a database read (has this move been explained already?). While the database does not answer the worker stops taking moves and holds the one in hand, as it does for the model. Nothing is dead-lettered | No |
 | Model is down, still loading, or not yet pulled | After three failed calls the circuit breaker opens and the worker stops taking moves. They wait in `kalshi.moves` (7-day retention). One move probes every 30 s | No |
-| Model returns invalid JSON or an unverifiable quote | Up to two retries with the errors fed back. Then the finding is stored as `extraction_failed` / `needs_review`. It is not dead-lettered: it is a content failure | No |
+| Model returns invalid JSON or an unverifiable quote | Up to two retries with the rejected reply and the errors fed back; the reply with the fewest problems is kept. Then the finding is stored as `extraction_failed` / `needs_review`. It is not dead-lettered: it is a content failure | No |
 | Model writes an accusing summary ("manipulation", "insider", ...) | Rejected and retried; if it persists, replaced by a neutral rule-written sentence | No |
 | GDELT refuses or fails | The worker reads the fallback feed and keeps items that match a query word and are dated inside the window. The evidence is still marked `evidence_complete: false`, so the finding can be `explained` (after the second pass) or `needs_review`, never `unexplained` | No, but news outside that one feed is not seen |
 | NWS fails, or GDELT and the fallback feed both fail | The finding is marked `evidence_complete: false`, which rules out `unexplained`. It becomes `needs_review` and gets a second look after an hour | No, but that move is less useful |
-| Kalshi market lookup fails | Three tries with backoff, then the move goes to `kalshi.dlq` with the error and source offset. `make replay-dlq` puts it back | No |
+| Kalshi market lookup fails | A 404 is about that ticker: the move goes to `kalshi.dlq` with the error and source offset, and `make replay-dlq` puts it back. A timeout, 429 or 5xx is about Kalshi: the worker stops taking moves and holds the one in hand, trying again every 15 s, as it does for the model and the database | No |
 | Worker crashes after producing a finding, before committing the offset | The move is delivered again. The seen-check skips it, or the same finding is written again with the same version | No |
 | Two results for one finding arrive out of order | The upsert keeps the higher version (the move's offset) | No |
 | Postgres is down when the sink writes | Connect retries; the findings stay in the compacted topic | No |
@@ -145,7 +145,7 @@ All against the stub source, on 9 December 2026. The stack runs below used a loc
 
 | Check | Result |
 |---|---|
-| `go test -race ./...` | 10 packages pass |
+| `go test -race -count=1 ./...` | 12 packages pass (81 tests) |
 | Remove a guarded rule, expect a failing test (17 rules: quote check, incomplete-evidence rule, repair cap, forbidden words, delimiter neutralising, near-close stop, seen-skip, publish threshold, trade dedupe, volume multiple, commit after a failed produce, dead-letter during a model outage, model 404 treated as permanent, cross-host redirect, ticker validation, https-only links, limit cap) | Each one failed a named test |
 | `connect lint`, Connect mapping unit tests | Pass. Dropping the string-to-number cast fails the mapping test |
 | Clean `docker compose up` | All eight long-running services healthy; `topic-init` and `model-pull` exit 0 |

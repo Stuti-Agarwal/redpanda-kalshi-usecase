@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -21,7 +22,13 @@ import (
 	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/retry"
 )
 
-const gdeltTime = "20060102150405"
+const (
+	gdeltTime = "20060102150405"
+	gdeltMax  = 250 // the most GDELT returns for one article list
+)
+
+// ErrTruncated means the source had more than it returned, so what came back does not cover the window.
+var ErrTruncated = errors.New("evidence: the source returned its maximum, older items were not seen")
 
 func (c *Client) news(ctx context.Context, query string, from, to time.Time) ([]market.Item, error) {
 	q := cleanQuery(query)
@@ -32,7 +39,7 @@ func (c *Client) news(ctx context.Context, query string, from, to time.Time) ([]
 		return nil, err
 	}
 	items, err := c.gdelt(ctx, q, from, to)
-	if err == nil || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil || errors.Is(err, ErrTruncated) {
 		return items, err
 	}
 	// GDELT refused or failed (it rate-limits hard). An empty GDELT answer is an answer and does not come here.
@@ -44,7 +51,7 @@ func (c *Client) news(ctx context.Context, query string, from, to time.Time) ([]
 
 func (c *Client) gdelt(ctx context.Context, q string, from, to time.Time) ([]market.Item, error) {
 	v := url.Values{
-		"query": {q}, "mode": {"artlist"}, "format": {"json"}, "sort": {"datedesc"}, "maxrecords": {"30"},
+		"query": {q}, "mode": {"artlist"}, "format": {"json"}, "sort": {"datedesc"}, "maxrecords": {strconv.Itoa(gdeltMax)},
 		"startdatetime": {from.UTC().Format(gdeltTime)}, "enddatetime": {to.UTC().Format(gdeltTime)},
 	}
 	var body struct {
@@ -65,10 +72,16 @@ func (c *Client) gdelt(ctx context.Context, q string, from, to time.Time) ([]mar
 		if err != nil || strings.TrimSpace(a.Title) == "" {
 			continue
 		}
-		items = append(items, market.Item{Source: a.Domain, URL: a.URL, Time: t, Text: a.Title})
+		// seendate is when GDELT's crawler first saw the article, not when it was published.
+		items = append(items, market.Item{Source: a.Domain, URL: a.URL, Time: t, Text: a.Title, TimeKind: market.TimeSeen})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Time.Before(items[j].Time) })
-	return lastN(items, maxItems), nil
+	// Newest first and cut at the cap: a full page means older articles in the window were left out.
+	// The caller picks the items nearest the move; it must know the list may not reach back that far.
+	if len(body.Articles) >= gdeltMax {
+		return items, ErrTruncated
+	}
+	return items, nil
 }
 
 // rss reads the fallback feed and keeps the items that share a word with the query. Only the configured
@@ -120,7 +133,7 @@ func parseRSS(r io.Reader, source, q string, from, to time.Time) ([]market.Item,
 		if !ok || title == "" || t.Before(from) || t.After(to) || !slices.ContainsFunc(words, func(w string) bool { return strings.Contains(hay, w) }) {
 			continue
 		}
-		items = append(items, market.Item{Source: source, URL: strings.TrimSpace(it.Link), Time: t.UTC(), Text: title})
+		items = append(items, market.Item{Source: source, URL: strings.TrimSpace(it.Link), Time: t.UTC(), Text: title, TimeKind: market.TimePublished})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Time.Before(items[j].Time) })
 	return lastN(items, maxItems), nil

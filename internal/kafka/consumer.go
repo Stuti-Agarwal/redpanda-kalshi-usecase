@@ -124,7 +124,7 @@ func (c *Consumer) waitUnpaused(ctx context.Context) bool {
 		}
 	}
 	if waited {
-		c.log.Info("dependency is back, taking records again")
+		c.log.Info("trying records again")
 	}
 	return ctx.Err() == nil
 }

@@ -44,9 +44,21 @@ type Client struct {
 	hc       *http.Client
 	stations map[string]string // series ticker -> NWS station
 
-	mu       sync.Mutex
-	markets  map[string]cachedMarket
-	lastNews time.Time
+	mu          sync.Mutex
+	markets     map[string]cachedMarket
+	lastNews    time.Time
+	marketRetry time.Time // set while the market lookup is failing for reasons that are not the ticker's
+}
+
+// marketCooldown is how long after a failed market lookup the worker waits before trying a record again.
+const marketCooldown = 15 * time.Second
+
+// MarketDown reports whether the last market lookup failed for a transient reason (timeout, 429, 5xx)
+// less than marketCooldown ago. Every move needs that lookup, so the worker holds its records meanwhile.
+func (c *Client) MarketDown() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Before(c.marketRetry)
 }
 
 // New loads the station table and builds the HTTP client.
@@ -138,7 +150,14 @@ func (c *Client) Market(ctx context.Context, ticker string) (market.Market, erro
 			CloseTime      time.Time `json:"close_time"`
 		} `json:"market"`
 	}
-	if err := c.getJSON(ctx, c.cfg.KalshiURL+"/markets/"+url.PathEscape(ticker), &body); err != nil {
+	err := c.getJSON(ctx, c.cfg.KalshiURL+"/markets/"+url.PathEscape(ticker), &body)
+	c.mu.Lock()
+	c.marketRetry = time.Time{}
+	if err != nil && !retry.IsPermanent(err) && ctx.Err() == nil {
+		c.marketRetry = time.Now().Add(marketCooldown)
+	}
+	c.mu.Unlock()
+	if err != nil {
 		return market.Market{}, fmt.Errorf("evidence: market %s: %w", ticker, err)
 	}
 	k := body.Market

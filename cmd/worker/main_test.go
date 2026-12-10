@@ -79,7 +79,7 @@ func TestDatabaseOutageHoldsTheMove(t *testing.T) {
 	f := &oneMove{done: cancel}
 	breakerClosed := func() bool { return false } // the model is fine throughout
 	cons := kafka.NewConsumer(f, handle, "kalshi.dlq", retry.Policy{Attempts: 3, Base: time.Microsecond, Max: time.Microsecond},
-		paused(breakerClosed, ping, func(float64) {}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		paused(breakerClosed, breakerClosed, ping, func(float64) {}), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := cons.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -90,8 +90,42 @@ func TestDatabaseOutageHoldsTheMove(t *testing.T) {
 
 func TestOpenBreakerPausesWithoutTouchingTheDatabase(t *testing.T) {
 	pinged, gauge := false, -1.0
-	p := paused(func() bool { return true }, func(context.Context) error { pinged = true; return nil }, func(v float64) { gauge = v })
+	p := paused(func() bool { return true }, func() bool { return false }, func(context.Context) error { pinged = true; return nil }, func(v float64) { gauge = v })
 	if !p() || pinged || gauge != 1 {
 		t.Fatalf("paused=%v pinged=%v gauge=%v", p(), pinged, gauge)
+	}
+}
+
+func TestMarketLookupOutageHoldsTheMove(t *testing.T) {
+	// Kalshi answers 503 for the three attempts, then recovers; the model and the database are fine.
+	var mu sync.Mutex
+	down, handled := false, 0
+	marketDown := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		was := down
+		down = false // the cooldown passes after one look
+		return was
+	}
+	handle := func(_ context.Context, r *kgo.Record) ([]*kgo.Record, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if handled++; handled <= 3 {
+			down = true
+			return nil, errors.New("evidence: market X: status 503")
+		}
+		return []*kgo.Record{{Topic: "kalshi.findings", Key: r.Key}}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	f := &oneMove{done: cancel}
+	no := func() bool { return false }
+	cons := kafka.NewConsumer(f, handle, "kalshi.dlq", retry.Policy{Attempts: 3, Base: time.Microsecond, Max: time.Microsecond},
+		paused(no, marketDown, func(context.Context) error { return nil }, func(float64) {}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := cons.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.produced) != 1 || f.produced[0] != "kalshi.findings" {
+		t.Fatalf("a healthy move was dead-lettered during a Kalshi outage: produced %v", f.produced)
 	}
 }

@@ -40,7 +40,7 @@ func TestWorkerDefaultsAndRequired(t *testing.T) {
 	}
 	// With no LLM_MODEL the benchmarked default is used, with thinking turned off for both passes.
 	c, err = LoadWorker(getenv(map[string]string{"DATABASE_URL": workerOK["DATABASE_URL"]}))
-	if err != nil || c.LLM.Model != DefaultModel || c.LLM.ReasoningEffort != "none" || c.Verify != c.LLM {
+	if err != nil || c.LLM.Model != DefaultModel || c.LLM.ReasoningEffort != "none" || c.LLM.MaxTokens != 1500 || c.Verify != c.LLM {
 		t.Fatalf("%+v %v", c.LLM, err)
 	}
 	c, _ = LoadWorker(getenv(map[string]string{"DATABASE_URL": workerOK["DATABASE_URL"], "LLM_REASONING_EFFORT": "low"}))
@@ -62,6 +62,7 @@ func TestWorkerRejectsBadValuesByName(t *testing.T) {
 		"HANDLER_ATTEMPTS":     "0",
 		"LLM_BASE_URL":         "ollama:11434",
 		"LLM_REASONING_EFFORT": "off",
+		"LLM_MAX_TOKENS":       "50",
 		"NEWS_RSS_URL":         "feeds.example/rss",
 		"KALSHI_BASE_URL":      "file:///etc/passwd",
 	} {

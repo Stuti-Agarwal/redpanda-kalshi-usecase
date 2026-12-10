@@ -39,6 +39,9 @@ type LLM struct {
 	// ReasoningEffort is sent as reasoning_effort when set. "none" stops a thinking model
 	// from spending its whole token budget on reasoning and returning empty content.
 	ReasoningEffort string
+	// MaxTokens caps one reply. The largest valid reply (30 citations and a summary) is well under it;
+	// without a cap a model that rambles runs until the timeout.
+	MaxTokens int
 }
 
 type Sources struct {
@@ -174,6 +177,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 			APIKey:          e.opt("LLM_API_KEY"),
 			Timeout:         e.duration("LLM_TIMEOUT", 120*time.Second),
 			ReasoningEffort: e.opt("LLM_REASONING_EFFORT"),
+			MaxTokens:       e.integer("LLM_MAX_TOKENS", 1500),
 		},
 		Sources: Sources{
 			KalshiURL: e.url("KALSHI_BASE_URL", "https://external-api.kalshi.com/trade-api/v2"),
@@ -198,7 +202,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		BaseURL: firstNonEmpty(e.opt("VERIFY_BASE_URL"), c.LLM.BaseURL),
 		Model:   firstNonEmpty(e.opt("VERIFY_MODEL"), c.LLM.Model),
 		APIKey:  firstNonEmpty(e.opt("VERIFY_API_KEY"), c.LLM.APIKey),
-		Timeout: c.LLM.Timeout, ReasoningEffort: c.LLM.ReasoningEffort,
+		Timeout: c.LLM.Timeout, ReasoningEffort: c.LLM.ReasoningEffort, MaxTokens: c.LLM.MaxTokens,
 	}
 	c.LLM.ReasoningEffort = Effort(c.LLM)
 	c.Verify.ReasoningEffort = Effort(c.Verify)
@@ -212,6 +216,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 	w := c.Weights
 	e.check(w.Coverage >= 0 && w.Model >= 0 && w.Complete >= 0 && w.Margin >= 0 &&
 		abs(w.Coverage+w.Model+w.Complete+w.Margin-1) < 1e-6, "W_* weights must be non-negative and sum to 1")
+	e.check(c.LLM.MaxTokens >= 200, "LLM_MAX_TOKENS must be at least 200")
 	e.check(c.Attempts >= 1, "HANDLER_ATTEMPTS must be at least 1")
 	e.check(c.BreakerAfter >= 1, "BREAKER_FAILURES must be at least 1")
 	return c, errors.Join(e.errs...)

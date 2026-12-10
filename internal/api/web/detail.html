@@ -26,18 +26,18 @@ dt{font-weight:600;margin-top:.6rem}dd{margin:0}blockquote{margin:.3rem 0;paddin
   <dd>{{cents .Move.PriceFrom}} → {{cents .Move.PriceTo}} between {{ts .Move.WindowStart}} and {{ts .Move.WindowEnd}}; {{printf "%.0f" .Move.Contracts}} contracts in {{.Move.Trades}} trades (trailing-hour mean {{printf "%.0f" .Move.Baseline}} per window).</dd>
   <dt>Public information before the move</dt>
   <dd>{{if .PublicInfoBefore}}Yes, {{mins .LeadTimeSeconds}} before the window.{{else}}None found before the window.{{end}}
-      {{if not .EvidenceComplete}}<strong>An evidence source could not be read, so this finding is incomplete.</strong>{{end}}</dd>
+      {{if not .EvidenceComplete}}<strong>The evidence is incomplete: a source failed, or it held more items before the move than were read. This finding cannot say that nothing was public before the move.</strong>{{end}}</dd>
   <dt>Evidence cited ({{.Kind}})</dt>
   <dd>
     {{range .Evidence}}
     <blockquote>
       “{{.Quote}}”<br>
-      <span class="muted">{{ts .Time}} · {{.Source}}{{if https .URL}} · <a href="{{.URL}}" rel="noopener noreferrer">source</a>{{end}}</span>
+      <span class="muted">{{ts .Time}}{{if .TimeKind}} ({{.TimeKind}}){{end}} · {{.Source}}{{if https .URL}} · <a href="{{.URL}}" rel="noopener noreferrer">source</a>{{end}}</span>
     </blockquote>
     {{else}}None.{{end}}
   </dd>
   <dt>How this was produced</dt>
-  <dd class="muted">Model {{.Model}}, prompt {{.PromptVersion}}, {{.ModelCalls}} model call(s). The label comes from fixed rules over evidence timestamps; the model only selects and quotes evidence. Public trade data carries no trader identity, so this says whether public information precedes the price move and nothing about who traded.</dd>
+  <dd class="muted">Model {{.Model}}, prompt {{.PromptVersion}}, {{.ModelCalls}} model call(s). The model selects evidence, quotes it and says whether each item supports the move. Code checks that each quote is text from the item it cites, overrules the model where arithmetic can (a temperature reading against the market's threshold), and then sets the label from the timestamps of the supporting items. For anything else, whether an item really supports the move is the model's judgement. Each time is marked: <em>observed</em> is when a reading was taken, <em>published</em> is the publisher's release time, and <em>seen</em> is when a news crawler first saw the article, which can be later than publication; an item only <em>seen</em> after the move is not counted as arriving after it. Public trade data carries no trader identity, so this says whether public information precedes the price move and nothing about who traded.</dd>
 </dl>
 </body>
 </html>

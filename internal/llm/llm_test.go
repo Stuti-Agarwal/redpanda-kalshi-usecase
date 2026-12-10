@@ -19,7 +19,7 @@ import (
 )
 
 func TestCompleteSendsTheRequestAndReturnsContent(t *testing.T) {
-	var efforts []any
+	var efforts, maxTokens []any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		json.NewDecoder(r.Body).Decode(&req)
@@ -30,6 +30,7 @@ func TestCompleteSendsTheRequestAndReturnsContent(t *testing.T) {
 			t.Errorf("request: %s %v", r.URL.Path, req)
 		}
 		efforts = append(efforts, req["reasoning_effort"])
+		maxTokens = append(maxTokens, req["max_tokens"])
 		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"{\"kind\":\"news\"}"}}]}`)
 	}))
 	defer srv.Close()
@@ -39,7 +40,10 @@ func TestCompleteSendsTheRequestAndReturnsContent(t *testing.T) {
 		t.Fatalf("%q %v", out, err)
 	}
 	// reasoning_effort is sent only when configured: not every server accepts the field.
-	New(config.LLM{BaseURL: srv.URL + "/v1/", Model: "m", APIKey: "k", ReasoningEffort: "none"}, srv.Client(), nil).Complete(context.Background(), "sys", "user", []byte(`{"type":"object"}`))
+	New(config.LLM{BaseURL: srv.URL + "/v1/", Model: "m", APIKey: "k", ReasoningEffort: "none", MaxTokens: 1500}, srv.Client(), nil).Complete(context.Background(), "sys", "user", []byte(`{"type":"object"}`))
+	if len(maxTokens) != 2 || maxTokens[0] != nil || maxTokens[1] != 1500.0 {
+		t.Fatalf("max_tokens per call: %v", maxTokens)
+	}
 	if len(efforts) != 2 || efforts[0] != nil || efforts[1] != "none" {
 		t.Fatalf("reasoning_effort per call: %v", efforts)
 	}

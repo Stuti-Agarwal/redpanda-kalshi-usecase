@@ -160,6 +160,7 @@ services:
       LLM_MODEL: *llm-model
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-120s}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-1500}
       # Empty means: "none" for the default model (it is a thinking model), not sent for any other.
       LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-}
       VERIFY_BASE_URL: ${VERIFY_BASE_URL:-}

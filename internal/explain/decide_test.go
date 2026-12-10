@@ -47,6 +47,26 @@ func TestDecide(t *testing.T) {
 		{"before, though a source failed: still explained", []market.Citation{at(-10 * min)}, false, 0, market.Explained, true, 10 * min},
 		{"nothing and a source failed", nil, false, 0, market.NeedsReview, false, 0},
 	}
+	// GDELT gives the time its crawler first saw an article. Seen after the move does not show it was
+	// published after the move, so it cannot make a move unexplained; seen before still explains.
+	seen := func(offset time.Duration) market.Citation {
+		c := at(offset)
+		c.TimeKind = market.TimeSeen
+		return c
+	}
+	cases = append(cases, []struct {
+		name     string
+		cites    []market.Citation
+		complete bool
+		tol      time.Duration
+		want     market.Label
+		before   bool
+		lead     time.Duration
+	}{
+		{"only seen after: not proof of absence", []market.Citation{seen(30 * min)}, true, 15 * min, market.NeedsReview, false, 0},
+		{"seen before: explained", []market.Citation{seen(-30 * min)}, true, 15 * min, market.Explained, true, 30 * min},
+		{"seen after, and an observation after: the observation decides", []market.Citation{seen(30 * min), at(40 * min)}, true, 0, market.Unexplained, false, 0},
+	}...)
 	for _, c := range cases {
 		d := Decide(testMv, c.cites, c.complete, c.tol)
 		if d.Label != c.want || d.Before != c.before || d.Lead != c.lead {

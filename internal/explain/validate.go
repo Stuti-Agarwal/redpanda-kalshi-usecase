@@ -64,7 +64,7 @@ func Validate(raw rawExtraction, items []market.Item) (Extraction, []string) {
 		case seen[id]:
 			errs = append(errs, fmt.Sprintf("%s is cited more than once", id))
 		case strings.TrimSpace(r.Quote) == "" || !quoteIn(r.Quote, it.Text):
-			errs = append(errs, fmt.Sprintf("the quote for %s is not text copied from %s", id, id))
+			errs = append(errs, fmt.Sprintf("the quote for %s is not text copied from %s, or is shorter than %d characters", id, id, minQuote))
 		case supports != "yes" && supports != "no":
 			errs = append(errs, fmt.Sprintf(`"supports" for %s must be "yes" or "no"`, id))
 		case supports == "no":
@@ -95,10 +95,15 @@ func Validate(raw rawExtraction, items []market.Item) (Extraction, []string) {
 	return ext, errs
 }
 
-// quoteIn reports whether quote appears in text after normalisation.
+// minQuote is the shortest quote that counts, in characters after normalisation. One word such as
+// "the" appears in almost any item and would otherwise pass as grounding.
+const minQuote = 12
+
+// quoteIn reports whether quote appears in text after normalisation and is long enough to mean something.
+// A quote of the whole item is always long enough.
 func quoteIn(quote, text string) bool {
-	q := normalize(quote)
-	return q != "" && strings.Contains(normalize(text), q)
+	q, t := normalize(quote), normalize(text)
+	return q != "" && strings.Contains(t, q) && (len([]rune(q)) >= minQuote || q == t)
 }
 
 var punct = strings.NewReplacer("“", `"`, "”", `"`, "‘", "'", "’", "'", "–", "-", "—", "-", "…", "...")

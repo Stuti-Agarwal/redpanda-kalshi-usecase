@@ -76,3 +76,9 @@ The two disagreements:
 - **Case 15** (route none): the model routed to `news`; the draft says `none`. The label still came out `needs_review`. Also on the recheck list (item 4).
 
 One run of 16 cases is a smoke reading, not a measurement: a single case is six points of accuracy, and the model is not deterministic across runs.
+
+## Second score reading (after the review fixes)
+
+One run, 10 December 2026, same model and settings, labels unchanged, no other model loaded: route 15/16, label 15/16, status 15/15, citations 15/16, 32 calls, 100% valid JSON, 1.5 seconds per call. The same two disagreements as the first reading (cases 6 and 15).
+
+The fixes between the two readings (evidence window, crawler-seen times, minimum quote length, the temperature rule, the repair prompt) did not move any result on this set. Two of them cannot show here: no case has a crawler-seen news item after the move, and none has more than 15 items before it. Cases for both would be worth adding once the labels are reviewed.

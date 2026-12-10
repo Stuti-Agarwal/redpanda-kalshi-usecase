@@ -14,7 +14,7 @@ import (
 )
 
 // PromptVersion is stored with every finding. Bump it when a prompt, schema or rule changes.
-const PromptVersion = "explain-v1"
+const PromptVersion = "explain-v2"
 
 const (
 	maxTitle    = 300

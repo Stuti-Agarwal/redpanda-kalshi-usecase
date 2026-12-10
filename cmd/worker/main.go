@@ -39,17 +39,20 @@ func main() {
 	}
 }
 
-// paused tells the consumer to stop taking moves and hold the one in hand. Every move needs the model
-// and the database (the seen-check comes first), so an outage of either is not that move's fault:
+// paused tells the consumer to stop taking moves and hold the one in hand. Every move needs the model,
+// the database (the seen-check comes first) and the Kalshi market lookup, so an outage of any is not that move's fault:
 // dead-lettering during it would empty the topic into the DLQ.
 // shortcut: one database ping per record and per second while waiting; cache the result if moves ever arrive faster than the model answers.
-func paused(breakerOpen func() bool, pingDB func(context.Context) error, gauge func(float64)) func() bool {
+func paused(breakerOpen, marketDown func() bool, pingDB func(context.Context) error, gauge func(float64)) func() bool {
 	return func() bool {
 		if breakerOpen() {
 			gauge(1)
 			return true
 		}
 		gauge(0)
+		if marketDown() {
+			return true
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		return pingDB(ctx) != nil
@@ -108,7 +111,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 
 	cons := kafka.NewConsumer(cl, h.Handle, cfg.DLQTopic,
 		retry.Policy{Attempts: cfg.Attempts, Base: time.Second, Max: 10 * time.Second},
-		paused(breaker.Open, st.Ping, func(v float64) { m.BreakerOpen.Set(v) }), log)
+		paused(breaker.Open, ev.MarketDown, st.Ping, func(v float64) { m.BreakerOpen.Set(v) }), log)
 	cons.OnResult = func(r string) { m.Records.WithLabelValues(r).Inc() }
 
 	mux := http.NewServeMux()

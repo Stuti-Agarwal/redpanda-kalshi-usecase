@@ -39,6 +39,7 @@ type chatRequest struct {
 	Stream          bool          `json:"stream"`
 	ResponseFormat  any           `json:"response_format,omitempty"`
 	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
+	MaxTokens       int           `json:"max_tokens,omitempty"`
 }
 
 type chatMessage struct {
@@ -61,6 +62,7 @@ func (c *Client) complete(ctx context.Context, system, user string, schema []byt
 		Model:           c.cfg.Model,
 		Messages:        []chatMessage{{"system", system}, {"user", user}},
 		ReasoningEffort: c.cfg.ReasoningEffort,
+		MaxTokens:       c.cfg.MaxTokens,
 	}
 	if len(schema) > 0 {
 		req.ResponseFormat = map[string]any{
