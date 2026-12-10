@@ -1,4 +1,4 @@
-// Adapter for the three fixed public sources: shared JSON GET with User-Agent, timeout, size cap and same-host redirect policy; Kalshi market lookup with a small cache.
+// Adapter for the fixed public sources (Kalshi, NWS, GDELT, one RSS search): shared JSON GET with User-Agent, timeout, size cap and same-host redirect policy; Kalshi market lookup with a small cache.
 // Identifiers are validated and path-escaped; no URL taken from a feed is ever dialled.
 // No business rules.
 
@@ -67,6 +67,7 @@ func New(cfg config.Sources) (*Client, error) {
 	cfg.KalshiURL = strings.TrimRight(cfg.KalshiURL, "/")
 	cfg.NWSURL = strings.TrimRight(cfg.NWSURL, "/")
 	cfg.GDELTURL = strings.TrimRight(cfg.GDELTURL, "/")
+	cfg.RSSURL = strings.TrimRight(cfg.RSSURL, "/")
 	return &Client{
 		cfg: cfg, stations: stations, markets: map[string]cachedMarket{},
 		hc: &http.Client{Timeout: cfg.Timeout, CheckRedirect: sameHost},
@@ -84,14 +85,21 @@ func sameHost(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// getJSON fetches one of our fixed URLs. 404 and other 4xx are permanent; 429, 5xx and network errors are transient.
+// getJSON fetches one of our fixed URLs and decodes a JSON body.
 func (c *Client) getJSON(ctx context.Context, rawURL string, v any) error {
+	return c.get(ctx, rawURL, "application/json, application/geo+json", func(r io.Reader) error {
+		return json.NewDecoder(r).Decode(v)
+	})
+}
+
+// get fetches one of our fixed URLs. 404 and other 4xx are permanent; 429, 5xx and network errors are transient.
+func (c *Client) get(ctx context.Context, rawURL, accept string, decode func(io.Reader) error) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return retry.Permanent(err)
 	}
 	req.Header.Set("User-Agent", c.cfg.UserAgent)
-	req.Header.Set("Accept", "application/json, application/geo+json")
+	req.Header.Set("Accept", accept)
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return err
@@ -104,7 +112,7 @@ func (c *Client) getJSON(ctx context.Context, rawURL string, v any) error {
 		return retry.Permanent(fmt.Errorf("%s: status %d", req.URL.Host, resp.StatusCode))
 	}
 	// A body cut at the cap fails to decode, which is the behaviour we want.
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(v); err != nil {
+	if err := decode(io.LimitReader(resp.Body, maxBody)); err != nil {
 		return fmt.Errorf("%s: decode: %w", req.URL.Host, err)
 	}
 	return nil
@@ -163,8 +171,17 @@ func (c *Client) HasWeather(m market.Market) bool {
 	return ok
 }
 
-// Fetch returns evidence items, oldest first, at most maxItems.
+// Fetch returns evidence items, oldest first, at most maxItems, each stamped with our own fetch time.
 func (c *Client) Fetch(ctx context.Context, kind market.Kind, m market.Market, query string, from, to time.Time) ([]market.Item, error) {
+	items, err := c.fetch(ctx, kind, m, query, from, to)
+	now := time.Now().UTC()
+	for i := range items {
+		items[i].Fetched = now
+	}
+	return items, err
+}
+
+func (c *Client) fetch(ctx context.Context, kind market.Kind, m market.Market, query string, from, to time.Time) ([]market.Item, error) {
 	switch kind {
 	case market.Weather:
 		st, ok := c.stations[m.Series]

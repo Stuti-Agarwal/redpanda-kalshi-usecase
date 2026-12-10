@@ -1,4 +1,4 @@
-// Whole-pipeline tests with fakes: happy path, repair then success, repair cap, verify agreement and disagreement, early stops asserted by model call counts, route fallback.
+// Whole-pipeline tests with fakes: happy path, repair then success, repair cap, the second pass every "explained" must clear, verify agreement and disagreement, early stops asserted by model call counts, route fallback.
 // Fails if a step is skipped, reordered or an early exit is lost.
 // No network.
 
@@ -85,16 +85,18 @@ func run(t *testing.T, w *fakeWorld, main, verifier *fakeLLM, mv market.Move) (m
 	return p.Run(context.Background(), mv, 42)
 }
 
+func agrees() *fakeLLM { return &fakeLLM{replies: []string{citeBefore}} }
+
 func TestHappyPathPublishesExplained(t *testing.T) {
 	llm := &fakeLLM{replies: []string{routeWeather, citeBefore}}
-	f, skip, err := run(t, world(), llm, nil, testMv)
+	f, skip, err := run(t, world(), llm, agrees(), testMv)
 	if err != nil || skip {
 		t.Fatal(err, skip)
 	}
 	if f.Label != market.Explained || f.Status != market.Published || !f.PublicInfoBefore || f.LeadTimeSeconds != 540 {
 		t.Fatalf("%+v", f)
 	}
-	if f.ModelCalls != 2 || f.Version != 42 || f.ID != testMv.ID || f.Kind != market.Weather || f.DecidedBy != "model+rules" ||
+	if f.ModelCalls != 3 || f.Version != 42 || f.ID != testMv.ID || f.Kind != market.Weather || f.DecidedBy != "model+rules" ||
 		f.PromptVersion != PromptVersion || f.InputHash != testMv.InputHash() || f.Model != "test-model" || len(f.Evidence) != 1 {
 		t.Fatalf("%+v", f)
 	}
@@ -103,7 +105,31 @@ func TestHappyPathPublishesExplained(t *testing.T) {
 	}
 }
 
+func TestExplainedNeverPublishesOnOnePass(t *testing.T) {
+	// Same top-band case as the happy path, but the second pass points at evidence after the move.
+	f, _, err := run(t, world(), &fakeLLM{replies: []string{routeWeather, citeBefore}}, &fakeLLM{replies: []string{citeAfter}}, testMv)
+	if err != nil || f.Label != market.Explained || f.Status != market.Review || f.ModelCalls != 3 || f.Confidence < thresh.Publish {
+		t.Fatalf("disagreement must go to review: %+v %v", f, err)
+	}
+	// A second pass that never returns valid output is not agreement either.
+	f, _, err = run(t, world(), &fakeLLM{replies: []string{routeWeather, citeBefore}}, &fakeLLM{replies: []string{"x", "y", "z"}}, testMv)
+	if err != nil || f.Status != market.Review || f.ModelCalls != 5 {
+		t.Fatalf("invalid second pass must go to review: %+v %v", f, err)
+	}
+}
+
+func TestPrepareCapsWhatTheFeedSupplies(t *testing.T) {
+	got := prepare([]market.Item{
+		{Source: strings.Repeat("s", 500) + "\u202e", URL: "https://example.com/" + strings.Repeat("a", 5000), Text: "  kept  "},
+		{Text: "\u200b"}, // nothing left after sanitising
+	})
+	if len(got) != 1 || got[0].ID != "E1" || got[0].Text != "kept" || len(got[0].Source) != maxSource || got[0].URL != "" {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestEvidenceOnlyAfterIsUnexplained(t *testing.T) {
+	// The nil verifier is an empty script: "unexplained" at high confidence publishes without a second pass.
 	f, _, err := run(t, world(), &fakeLLM{replies: []string{routeWeather, citeAfter}}, nil, testMv)
 	if err != nil || f.Label != market.Unexplained || f.PublicInfoBefore || f.Status != market.Published {
 		t.Fatalf("%+v %v", f, err)
@@ -122,8 +148,8 @@ func TestRepairThenSuccess(t *testing.T) {
 		"Here you go: the temperature rose.", // no JSON
 		`{"relevant":[{"id":"E1","quote":"it was 99°F","supports":"yes"}],"summary":"ok","confidence":0.9}`, // invented quote
 		citeBefore}}
-	f, _, err := run(t, world(), llm, nil, testMv)
-	if err != nil || f.Label != market.Explained || f.ModelCalls != 4 {
+	f, _, err := run(t, world(), llm, agrees(), testMv)
+	if err != nil || f.Label != market.Explained || f.Status != market.Published || f.ModelCalls != 5 {
 		t.Fatalf("%+v %v", f, err)
 	}
 	// Each retry tells the model what was wrong.
@@ -148,7 +174,7 @@ func TestRepairStopsAfterTwoRetries(t *testing.T) {
 
 func TestAccusingSummaryIsReplaced(t *testing.T) {
 	bad := `{"relevant":[{"id":"E1","quote":"observed temperature 53.1°F","supports":"yes"}],"summary":"Insider trading and manipulation are likely.","confidence":0.9}`
-	f, _, err := run(t, world(), &fakeLLM{replies: []string{routeWeather, bad, bad, bad}}, nil, testMv)
+	f, _, err := run(t, world(), &fakeLLM{replies: []string{routeWeather, bad, bad, bad}}, agrees(), testMv)
 	if err != nil || f.Label != market.Explained {
 		t.Fatalf("%+v %v", f, err)
 	}
@@ -217,7 +243,7 @@ func TestEarlyStopsMakeNoExtraModelCalls(t *testing.T) {
 	// But the recheck itself runs when only the first finding is stored.
 	w = world()
 	w.seen = map[string]bool{testMv.InputHash(): true}
-	if f, skip, err := run(t, w, &fakeLLM{replies: []string{routeWeather, citeBefore}}, nil, re); err != nil || skip || f.Move.Reason != "recheck" {
+	if f, skip, err := run(t, w, &fakeLLM{replies: []string{routeWeather, citeBefore}}, agrees(), re); err != nil || skip || f.Move.Reason != "recheck" {
 		t.Fatalf("recheck: %+v skip=%v err=%v", f, skip, err)
 	}
 
@@ -247,7 +273,7 @@ func TestEarlyStopsMakeNoExtraModelCalls(t *testing.T) {
 func TestRouteFallbackAndStationFallback(t *testing.T) {
 	// Garbage twice: default to news with the title as the query.
 	w := world()
-	_, _, err := run(t, w, &fakeLLM{replies: []string{"???", `{"kind":"sports","query":"x"}`, citeBefore}}, nil, testMv)
+	_, _, err := run(t, w, &fakeLLM{replies: []string{"???", `{"kind":"sports","query":"x"}`, citeBefore}}, agrees(), testMv)
 	if err != nil || w.gotKind != market.News || w.gotQuery != w.market.Title {
 		t.Fatalf("fallback: kind=%s query=%q err=%v", w.gotKind, w.gotQuery, err)
 	}

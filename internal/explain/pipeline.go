@@ -150,7 +150,13 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 
 	// Step 4: confidence, then branch.
 	f.Confidence = Score(Inputs{Coverage: ext.Coverage(), Model: ext.Confidence, Complete: f.EvidenceComplete, Margin: dec.Margin}, p.o.Weights)
-	switch Branch(f.Confidence, p.o.Thresholds) {
+	act := Branch(f.Confidence, p.o.Thresholds)
+	if act == ActPublish && dec.Label == market.Explained {
+		// "Explained" closes a case, and whether the evidence really bears on the move is the model's
+		// judgement, which the quote check cannot test. So it never publishes on one pass, however confident.
+		act = ActVerify
+	}
+	switch act {
 	case ActPublish:
 		f.Status = market.Published
 	case ActVerify:
@@ -178,6 +184,11 @@ func prepare(items []market.Item) []market.Item {
 	for _, it := range items {
 		if it.Text = Sanitize(it.Text, maxItemText); it.Text == "" {
 			continue
+		}
+		// Source and URL come from the feed too. They stay out of the prompt, but they are stored and shown.
+		it.Source = Sanitize(it.Source, maxSource)
+		if len(it.URL) > maxURL {
+			it.URL = ""
 		}
 		it.ID = fmt.Sprintf("E%d", len(out)+1)
 		out = append(out, it)

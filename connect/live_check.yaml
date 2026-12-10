@@ -1,0 +1,130 @@
+# One-shot smoke check of the live Kalshi trades API: three small requests (a trades page, the page after it, one market lookup), with the trades run through the same mappings/trade.blobl the ingest stream uses.
+# Prints one JSON report: how many trades parsed, which expected fields were missing, the order of the page, whether min_ts and cursor behaved, and whether the market lookup has what the worker reads.
+# Run with `make live-check`; it writes nothing to Redpanda or Postgres.
+
+input:
+  generate:
+    count: 1
+    interval: ""
+    mapping: 'root = {"min_ts": now().ts_unix() - ${LIVE_CHECK_LOOKBACK_SECONDS:600}}'
+
+pipeline:
+  processors:
+    # Page 1.
+    - branch:
+        request_map: |
+          meta min_ts = this.min_ts
+          root = ""
+        processors:
+          - http:
+              url: ${KALSHI_BASE_URL:https://external-api.kalshi.com/trade-api/v2}/markets/trades?limit=${LIVE_CHECK_LIMIT:100}&min_ts=${! meta("min_ts") }
+              verb: GET
+              headers:
+                User-Agent: ${HTTP_USER_AGENT:market-integrity-watch/0.1 (take-home exercise)}
+                Accept: application/json
+              timeout: 10s
+              retries: 1
+        result_map: root.p1 = this
+    # Page 2, only if page 1 gave a cursor.
+    - branch:
+        request_map: |
+          meta min_ts = this.min_ts
+          meta cursor = this.p1.cursor.or("")
+          root = if errored() || this.p1.cursor.or("") == "" { deleted() } else { "" }
+        processors:
+          - http:
+              url: ${KALSHI_BASE_URL:https://external-api.kalshi.com/trade-api/v2}/markets/trades?limit=${LIVE_CHECK_LIMIT:100}&min_ts=${! meta("min_ts") }&cursor=${! meta("cursor") }
+              verb: GET
+              headers:
+                User-Agent: ${HTTP_USER_AGENT:market-integrity-watch/0.1 (take-home exercise)}
+                Accept: application/json
+              timeout: 10s
+              retries: 1
+        result_map: root.p2 = this
+    # The market lookup the worker makes, for the first trade's ticker.
+    - branch:
+        request_map: |
+          meta ticker = this.p1.trades.index(0).ticker.or("")
+          root = if errored() || this.p1.trades.index(0).ticker.or("") == "" { deleted() } else { "" }
+        processors:
+          - http:
+              url: ${KALSHI_BASE_URL:https://external-api.kalshi.com/trade-api/v2}/markets/${! meta("ticker") }
+              verb: GET
+              headers:
+                User-Agent: ${HTTP_USER_AGENT:market-integrity-watch/0.1 (take-home exercise)}
+                Accept: application/json
+              timeout: 10s
+              retries: 1
+        result_map: root.market = this.market
+
+    # What the raw replies look like, before any of our code touches them.
+    - mapping: |
+        let min = this.min_ts
+        let t = this.p1.trades.or([])
+        let t2 = this.p2.trades.or([])
+        let ids = $t.map_each(x -> x.trade_id.or(""))
+        let times = $t.map_each(x -> x.created_time.ts_unix().catch(0))
+        let times2 = $t2.map_each(x -> x.created_time.ts_unix().catch(0))
+        let m = this.market.or({})
+        let market_fields = ["ticker", "title", "rules_primary", "close_time"]
+        let fields = ["trade_id", "ticker", "created_time", "yes_price_dollars", "count_fp", "taker_outcome_side", "is_block_trade"]
+        let report = if errored() { {"request_failed": error()} } else {
+          {
+            "top_level_keys": this.p1.keys().sort(),
+            "first_trade_keys": $t.index(0).keys().sort().catch([]),
+            "trades_in_page": $t.length(),
+            "fields_missing": $fields.map_each(f -> {"field": f, "missing_in": $t.filter(x -> x.get(f) == null).length()}).filter(m -> m.missing_in > 0),
+            "page_order": if $times == $times.sort(p -> p.left > p.right) { "newest first" } else if $times == $times.sort() { "oldest first" } else { "unordered" },
+            "min_ts_respected": $times.all(x -> x >= $min),
+            "cursor_returned": this.p1.cursor.or("") != "",
+            "page2_trades": $t2.length(),
+            "page2_repeats_page1": $t2.filter(x -> $ids.contains(x.trade_id.or(""))).length(),
+            "page2_is_older": $t2.length() == 0 || $t.length() == 0 || $times2.max() <= $times.min(),
+            "market_fields_missing": $market_fields.filter(f -> $m.get(f) == null),
+            "market_optional_missing": ["yes_sub_title", "rules_secondary"].filter(f -> $m.get(f) == null),
+            "market_close_time_parses": $m.close_time.ts_unix().catch(null) != null
+          }
+        }
+        root = $t.append({"_report": $report})
+    - unarchive:
+        format: json_array
+
+    # The real mapping, exactly as the ingest stream applies it.
+    - switch:
+        - check: '!this.exists("_report")'
+          processors:
+            - mapping: 'from "mappings/trade.blobl"'
+            - mapping: |
+                root = this
+                root._route = meta("route")
+    - archive:
+        format: json_array
+    - mapping: |
+        let report = this.filter(x -> x.exists("_report")).index(0)._report
+        let out = this.filter(x -> !x.exists("_report"))
+        let n = $report.trades_in_page.or(0)
+        let problems = if $report.exists("request_failed") { ["request failed, nothing was checked"] } else { [
+          if $n == 0 { "no trades came back" },
+          if $out.length() != $n { "the mapping dropped trades" },
+          if $report.fields_missing.or([]).length() > 0 { "expected fields are missing" },
+          if $report.page_order.or("") != "newest first" { "page is not newest first (ingest sorts, but the page walk assumes it)" },
+          if !$report.min_ts_respected.or(false) { "trades older than min_ts came back" },
+          if $report.page2_repeats_page1.or(0) > 0 { "the cursor page repeats trades" },
+          if !$report.page2_is_older.or(true) { "the cursor page is not older than the first" },
+          if $report.market_fields_missing.or([]).length() > 0 || !$report.market_close_time_parses.or(false) { "the market lookup lacks fields the worker reads" }
+        ].filter(p -> p != null) }
+        root = $report.merge({
+          "parsed_by_mapping": $out.length(),
+          "dropped_by_mapping": $n - $out.length(),
+          "routed_watched": $out.filter(x -> x._route == "watched").length(),
+          "routed_skipped": $out.filter(x -> x._route == "skipped").length(),
+          "sample_parsed": $out.index(0).catch(null),
+          "verdict": if $problems.length() == 0 { "OK" } else { "CHECK: " + $problems.join("; ") }
+        })
+        root = root.format_json()
+
+output:
+  stdout: {}
+
+logger:
+  level: ERROR

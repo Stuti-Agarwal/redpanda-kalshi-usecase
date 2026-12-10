@@ -1,4 +1,4 @@
-# Short aliases: up, down, test, lint (go vet + connect lint + connect test), bench, replay-dlq.
+# Short aliases: up, down, test, lint (go vet + connect lint + connect test), bench, live-check, replay-dlq.
 # Each target wraps one command so the README can show either form.
 # Nothing here that CI does not also run.
 
@@ -6,7 +6,7 @@ CONNECT_IMAGE := docker.redpanda.com/redpandadata/connect:4.122.0
 CONNECT := docker run --rm -v $(CURDIR)/connect:/connect:ro -w /connect -e CONNECT_DATABASE_URL=postgres://lint:lint@localhost/lint $(CONNECT_IMAGE)
 MODELS ?=
 
-.PHONY: up down test lint bench replay-dlq
+.PHONY: up down test lint bench replay-dlq live-check
 
 up:
 	docker compose up --build
@@ -20,12 +20,17 @@ test:
 lint:
 	test -z "$$(gofmt -l .)"
 	go vet ./...
-	$(CONNECT) lint -r resources.yaml streams/ingest_trades.yaml streams/sink_findings.yaml streams/recheck.yaml
+	$(CONNECT) lint -r resources.yaml streams/ingest_trades.yaml streams/sink_findings.yaml streams/recheck.yaml live_check.yaml
 	$(CONNECT) test tests/ingest_trades_test.yaml
 
 # make bench MODELS="model-a model-b"   (uses the Ollama on this machine unless LLM_BASE_URL is set)
 bench:
 	go run ./cmd/bench $(MODELS)
+
+# First run on a network that can reach Kalshi: three small requests through the real trade mapping, one JSON report.
+# Writes nothing. Uses KALSHI_BASE_URL and HTTP_USER_AGENT from the environment if set.
+live-check:
+	docker run --rm -v $(CURDIR)/connect:/connect:ro -w /connect -e KALSHI_BASE_URL -e HTTP_USER_AGENT -e LIVE_CHECK_LIMIT $(CONNECT_IMAGE) run live_check.yaml
 
 # Copies every dead-lettered move back to kalshi.moves. Safe to repeat: findings are idempotent.
 replay-dlq:

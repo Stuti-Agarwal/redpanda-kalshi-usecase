@@ -19,6 +19,7 @@ import (
 )
 
 func TestCompleteSendsTheRequestAndReturnsContent(t *testing.T) {
+	var efforts []any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		json.NewDecoder(r.Body).Decode(&req)
@@ -28,6 +29,7 @@ func TestCompleteSendsTheRequestAndReturnsContent(t *testing.T) {
 			req["temperature"] != 0.0 || req["stream"] != false || len(msgs) != 2 || rf["type"] != "json_schema" {
 			t.Errorf("request: %s %v", r.URL.Path, req)
 		}
+		efforts = append(efforts, req["reasoning_effort"])
 		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"{\"kind\":\"news\"}"}}]}`)
 	}))
 	defer srv.Close()
@@ -35,6 +37,11 @@ func TestCompleteSendsTheRequestAndReturnsContent(t *testing.T) {
 	out, err := c.Complete(context.Background(), "sys", "user", []byte(`{"type":"object"}`))
 	if err != nil || out != `{"kind":"news"}` {
 		t.Fatalf("%q %v", out, err)
+	}
+	// reasoning_effort is sent only when configured: not every server accepts the field.
+	New(config.LLM{BaseURL: srv.URL + "/v1/", Model: "m", APIKey: "k", ReasoningEffort: "none"}, srv.Client(), nil).Complete(context.Background(), "sys", "user", []byte(`{"type":"object"}`))
+	if len(efforts) != 2 || efforts[0] != nil || efforts[1] != "none" {
+		t.Fatalf("reasoning_effort per call: %v", efforts)
 	}
 }
 

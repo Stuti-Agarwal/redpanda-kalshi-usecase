@@ -35,22 +35,35 @@ func TestWorkerDefaultsAndRequired(t *testing.T) {
 		c.NearClose != 10*time.Minute || c.Attempts != 3 || c.Verify != c.LLM {
 		t.Fatalf("%+v", c)
 	}
-	// The model has no default: an unset LLM_MODEL must stop the worker at startup, not at the first move.
+	if c.LLM.Model != "some-model" || c.LLM.ReasoningEffort != "" {
+		t.Fatalf("another model must get no reasoning_effort unless asked: %+v", c.LLM)
+	}
+	// With no LLM_MODEL the benchmarked default is used, with thinking turned off for both passes.
+	c, err = LoadWorker(getenv(map[string]string{"DATABASE_URL": workerOK["DATABASE_URL"]}))
+	if err != nil || c.LLM.Model != DefaultModel || c.LLM.ReasoningEffort != "none" || c.Verify != c.LLM {
+		t.Fatalf("%+v %v", c.LLM, err)
+	}
+	c, _ = LoadWorker(getenv(map[string]string{"DATABASE_URL": workerOK["DATABASE_URL"], "LLM_REASONING_EFFORT": "low"}))
+	if c.LLM.ReasoningEffort != "low" {
+		t.Fatalf("an explicit effort must win over the default: %q", c.LLM.ReasoningEffort)
+	}
 	_, err = LoadWorker(getenv(map[string]string{}))
-	if err == nil || !strings.Contains(err.Error(), "LLM_MODEL is required") || !strings.Contains(err.Error(), "DATABASE_URL is required") {
-		t.Fatalf("want both missing variables named, got: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "DATABASE_URL is required") {
+		t.Fatalf("want the missing variable named, got: %v", err)
 	}
 }
 
 func TestWorkerRejectsBadValuesByName(t *testing.T) {
 	for key, val := range map[string]string{
-		"CONF_PUBLISH":     "high",
-		"CONF_VERIFY":      "0.9", // not below CONF_PUBLISH
-		"W_COVERAGE":       "0.9", // weights no longer sum to 1
-		"NEAR_CLOSE":       "ten minutes",
-		"HANDLER_ATTEMPTS": "0",
-		"LLM_BASE_URL":     "ollama:11434",
-		"KALSHI_BASE_URL":  "file:///etc/passwd",
+		"CONF_PUBLISH":         "high",
+		"CONF_VERIFY":          "0.9", // not below CONF_PUBLISH
+		"W_COVERAGE":           "0.9", // weights no longer sum to 1
+		"NEAR_CLOSE":           "ten minutes",
+		"HANDLER_ATTEMPTS":     "0",
+		"LLM_BASE_URL":         "ollama:11434",
+		"LLM_REASONING_EFFORT": "off",
+		"NEWS_RSS_URL":         "news.google.com/rss",
+		"KALSHI_BASE_URL":      "file:///etc/passwd",
 	} {
 		_, err := LoadWorker(getenv(with(map[string]string{key: val})))
 		name := strings.SplitN(key, "_", 2)[0]

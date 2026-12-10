@@ -19,13 +19,15 @@ type Market struct {
 	Series    string    `json:"series"` // ticker prefix before the first '-'
 }
 
-// Item is one piece of fetched evidence. Time is recorded by us at fetch, never by the model.
+// Item is one piece of fetched evidence. Time is what the source says (observed, seen or published);
+// Fetched is our own clock when we got it. Neither ever comes from the model.
 type Item struct {
-	ID     string    `json:"id"` // E1, E2, ...
-	Source string    `json:"source"`
-	URL    string    `json:"url,omitempty"`
-	Time   time.Time `json:"time"`
-	Text   string    `json:"text"`
+	ID      string    `json:"id"` // E1, E2, ...
+	Source  string    `json:"source"`
+	URL     string    `json:"url,omitempty"`
+	Time    time.Time `json:"time"`
+	Fetched time.Time `json:"fetched,omitzero"`
+	Text    string    `json:"text"`
 }
 
 // Citation is an evidence item the model called relevant, with a quote we verified.

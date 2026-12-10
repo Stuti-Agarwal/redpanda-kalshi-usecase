@@ -20,6 +20,8 @@ const (
 	maxTitle    = 300
 	maxRules    = 1500
 	maxItemText = 300
+	maxSource   = 100
+	maxURL      = 2048
 	maxSummary  = 400
 )
 

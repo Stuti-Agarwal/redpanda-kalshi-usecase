@@ -33,11 +33,12 @@ func New(cfg config.LLM, hc *http.Client, breaker *Breaker) *Client {
 }
 
 type chatRequest struct {
-	Model          string        `json:"model"`
-	Messages       []chatMessage `json:"messages"`
-	Temperature    float64       `json:"temperature"`
-	Stream         bool          `json:"stream"`
-	ResponseFormat any           `json:"response_format,omitempty"`
+	Model           string        `json:"model"`
+	Messages        []chatMessage `json:"messages"`
+	Temperature     float64       `json:"temperature"`
+	Stream          bool          `json:"stream"`
+	ResponseFormat  any           `json:"response_format,omitempty"`
+	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
 }
 
 type chatMessage struct {
@@ -57,8 +58,9 @@ func (c *Client) Complete(ctx context.Context, system, user string, schema []byt
 
 func (c *Client) complete(ctx context.Context, system, user string, schema []byte) (string, error) {
 	req := chatRequest{
-		Model:    c.cfg.Model,
-		Messages: []chatMessage{{"system", system}, {"user", user}},
+		Model:           c.cfg.Model,
+		Messages:        []chatMessage{{"system", system}, {"user", user}},
+		ReasoningEffort: c.cfg.ReasoningEffort,
 	}
 	if len(schema) > 0 {
 		req.ResponseFormat = map[string]any{

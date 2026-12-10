@@ -7,15 +7,24 @@ Stack: Redpanda (broker), Redpanda Connect (ingest, filter, project, route, sink
 ## Run
 
 ```sh
-cp .env.example .env      # then set LLM_MODEL (see "Open item" below)
 docker compose up --build
 ```
+
+No `.env` is needed. Every setting has a default; `.env.example` lists them all.
 
 Open <http://127.0.0.1:28080/> for the review queue, or `curl 'http://127.0.0.1:28080/api/findings?label=unexplained'`.
 
 The first start pulls the model into a Docker volume, so it takes a while. The worker starts before the model is ready; until the model answers, moves wait in the `kalshi.moves` topic and nothing is lost.
 
-**Open item: the default model.** `LLM_MODEL` has no default yet, so `.env` must set it. `make bench MODELS="model-a model-b"` runs the real prompts against each model and prints valid-JSON rate, cases passed and seconds per call. Once a model is chosen it becomes the compose default and the `cp .env.example .env` step goes away.
+**Model.** The default is `nemotron-3-nano:4b`, chosen from `make bench`, which runs the real prompts on five recorded cases and prints valid-JSON rate, cases passed and seconds per call. Measured on the Ollama installed on the build Mac (not in Docker, and before the second pass became mandatory for `explained`):
+
+| Model | Calls | Valid JSON | Cases passed | Seconds per call |
+|---|---|---|---|---|
+| `nemotron-3-nano:4b` | 10 | 100% | 5/5 | 7.4 |
+| `gemma4:e2b` | 10 | 100% | 5/5 | 15.1 |
+| `qwen3.5:4b` | 10 | 80% | 3/5 | 70.3 (two calls timed out at 4 minutes) |
+
+`nemotron-3-nano:4b` is a thinking model. If thinking uses up the token budget it returns empty content, so for this model the worker sends `reasoning_effort: "none"` unless `LLM_REASONING_EFFORT` says otherwise. For any other model the field is sent only when `LLM_REASONING_EFFORT` is set, because not every OpenAI-compatible server accepts it.
 
 **Offline or blocked network.** The default source is the live Kalshi API, which needs no key. To run on scripted data instead (three markets, one of which jumps on a schedule), add this to `.env`:
 
@@ -27,7 +36,29 @@ For a jump every three minutes instead of every thirty, also set `DETECT_WINDOW=
 
 **Hosted model.** Set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` in `.env` for any OpenAI-compatible endpoint. Every setting is listed in `.env.example`.
 
-**Not verified against live Kalshi.** This was built on a network whose DNS filter blocks `kalshi.com`, so every check below ran against the stub. The Kalshi field names come from recorded samples. See "What is not verified".
+**Not verified against live Kalshi.** This was built on a network whose DNS filter blocks `kalshi.com`, so every check below ran against the stub. The Kalshi field names come from recorded samples and the public docs. Before trusting a live run, do the "First live run" check below; it takes a few minutes.
+
+### First live run
+
+On a network that can reach Kalshi:
+
+```sh
+make live-check
+```
+
+It makes three small requests (one page of trades, the page after it, one market lookup), runs the trades through the same `connect/mappings/trade.blobl` the ingest stream uses, writes nothing, and prints one JSON report ending in a `verdict`. What it checks, and what to do if it does not say `OK`:
+
+| What must hold | Report field | If it fails |
+|---|---|---|
+| Trades have `trade_id`, `ticker`, `created_time`, `yes_price_dollars`, `count_fp`, `taker_outcome_side`, `is_block_trade` | `fields_missing`, `first_trade_keys` | Fix the names in `connect/mappings/trade.blobl` and its test |
+| Numbers arrive as strings that cast to numbers, and `created_time` parses | `parsed_by_mapping`, `dropped_by_mapping`, `sample_parsed` | Same file |
+| The reply is `{"trades": [...], "cursor": "..."}` | `top_level_keys`, `cursor_returned` | Fix the page loop in `connect/streams/ingest_trades.yaml` |
+| `min_ts` (unix seconds) is honoured | `min_ts_respected` | Same stream: the poll cursor depends on it |
+| The `cursor` page continues where the first stopped, with no repeats | `page2_repeats_page1`, `page2_is_older` | Same stream |
+| A page is newest first | `page_order` | Ingest sorts each tick itself, but the 10-page cap assumes the newest pages come first |
+| `GET /markets/{ticker}` returns `market.ticker`, `title`, `rules_primary`, `close_time` | `market_fields_missing`, `market_close_time_parses` | Fix the struct in `internal/evidence/client.go` |
+
+The report does not cover three things, which need a look by hand on that first run: the rate limit Kalshi applies to unauthenticated polling at one request per second, whether `KXMVE` is still the right prefix for multivariate tickers, and the series-to-station table in `seed/stations.json`.
 
 ### Other commands
 
@@ -35,6 +66,7 @@ For a jump every three minutes instead of every thirty, also set `DETECT_WINDOW=
 |---|---|
 | `make test` | `go test -race ./...` |
 | `make lint` | `go vet`, `connect lint`, and the Connect mapping unit tests |
+| `make live-check` | Smoke-check the live Kalshi API against the real trade mapping (see "First live run") |
 | `make bench MODELS="a b"` | Benchmark models on the real prompts (uses the Ollama on this machine unless `LLM_BASE_URL` is set) |
 | `make replay-dlq` | Copy dead-lettered moves back to `kalshi.moves` |
 | `docker compose down` | Stop and remove the containers (add `-v` to drop the model volume) |
@@ -63,10 +95,10 @@ Kalshi REST ─► ingest_trades (Connect: poll, cursor, filter, project, route)
 2. **Enrich**: fetch the market's title, rules and close time from Kalshi. The trade feed has none of these.
 3. **Stop early** if the move ended within 10 minutes of market close: label `expected`, no model call.
 4. **Route** (model call): `weather`, `news` or `none`, plus a news query. Invalid output is retried once, then defaults to `news`.
-5. **Enrich**: fetch NWS station observations or GDELT headlines, each with a timestamp.
+5. **Enrich**: fetch NWS station observations or GDELT headlines, each with the source's timestamp and our own fetch time. If GDELT refuses or fails, the same search words go to one RSS feed (Google News search); if both fail the evidence is marked incomplete.
 6. **Extract** (model call, up to two repair retries): the model cites evidence items by id with an exact quote. A quote that is not text from the cited item drops the citation.
 7. **Decide** by rule, on the timestamps recorded at fetch: supporting evidence before the window start → `explained`; only after → `unexplained`; none, or a source failed → `needs_review`.
-8. **Confidence** from quote coverage, the model's self-report, evidence completeness and timestamp margin. At 0.8 or above publish; from 0.5 run a second extraction with the evidence reversed and publish only if the label agrees; below 0.5 send to review.
+8. **Confidence** from quote coverage, the model's self-report, evidence completeness and timestamp margin. Below 0.5 send to review. From 0.5, and for **every** `explained` label whatever its score, run a second extraction with the evidence in reverse order and publish only if it reaches the same label; otherwise send to review. Only `unexplained` at 0.8 or above publishes on one pass.
 
 The model never supplies a timestamp and never picks the label.
 
@@ -78,7 +110,7 @@ Repository layout:
 |---|---|
 | `cmd/` | One folder per binary (`detector`, `worker`, `api`, `stub`, `bench`). Each `main.go` only wires packages together |
 | `internal/` | `market` is types only; `detect` and `explain` are pure logic; `evidence`, `llm`, `kafka`, `store` are adapters, one external system each; `worker` and `api` are glue; `config`, `ops`, `retry` are shared plumbing |
-| `connect/` | `resources.yaml` (cursor cache, rate limit), `streams/` (ingest, sink, recheck), `mappings/` (trade filter and projection), `tests/` (unit tests for that mapping) |
+| `connect/` | `resources.yaml` (cursor cache, rate limit), `streams/` (ingest, sink, recheck), `mappings/` (trade filter and projection), `tests/` (unit tests for that mapping), `live_check.yaml` (the first-live-run smoke check) |
 | `db/` | Schema and the init script that creates three least-privilege roles |
 | `seed/` | Weather-station table and benchmark cases (see `seed/README.md`) |
 | `docs/tradeoffs.md` | Each tradeoff taken: the choice, the alternative, and when the alternative wins |
@@ -95,7 +127,8 @@ Repository layout:
 | Model is down, still loading, or not yet pulled | After three failed calls the circuit breaker opens and the worker stops taking moves. They wait in `kalshi.moves` (7-day retention). One move probes every 30 s | No |
 | Model returns invalid JSON or an unverifiable quote | Up to two retries with the errors fed back. Then the finding is stored as `extraction_failed` / `needs_review`. It is not dead-lettered: it is a content failure | No |
 | Model writes an accusing summary ("manipulation", "insider", ...) | Rejected and retried; if it persists, replaced by a neutral rule-written sentence | No |
-| NWS or GDELT fails | The finding is marked `evidence_complete: false`, which rules out `unexplained`. It becomes `needs_review` and gets a second look after an hour | No, but that move is less useful |
+| GDELT refuses or fails | The same search goes to the RSS fallback. Items dated outside the window asked for, or in the future, are dropped | No |
+| NWS fails, or GDELT and the RSS fallback both fail | The finding is marked `evidence_complete: false`, which rules out `unexplained`. It becomes `needs_review` and gets a second look after an hour | No, but that move is less useful |
 | Kalshi market lookup fails | Three tries with backoff, then the move goes to `kalshi.dlq` with the error and source offset. `make replay-dlq` puts it back | No |
 | Worker crashes after producing a finding, before committing the offset | The move is delivered again. The seen-check skips it, or the same finding is written again with the same version | No |
 | Two results for one finding arrive out of order | The upsert keeps the higher version (the move's offset) | No |
@@ -104,7 +137,7 @@ Repository layout:
 
 ## Checks that were run
 
-All against the stub source, on 9 December 2026, with a local `llama3.2` used only as a stand-in model for these checks (it is not a recommendation).
+All against the stub source, on 9 December 2026. The stack runs below used a local `llama3.2` as a stand-in, before the default model was chosen; they have not been repeated with `nemotron-3-nano:4b`.
 
 | Check | Result |
 |---|---|
@@ -122,13 +155,21 @@ All against the stub source, on 9 December 2026, with a local `llama3.2` used on
 | Unparseable record on `kalshi.findings` | Landed in `kalshi.dlq`; the table was untouched |
 | Recheck (interval shortened to 20 s, age to 1 minute) | A `needs_review` finding was re-emitted once with `reason: recheck`, re-explained at a higher version, and not picked up again |
 | `make replay-dlq` command | Copied the DLQ record back to `kalshi.moves` |
+| Default model, real calls on the Mac's Ollama | With `reasoning_effort: "none"`: non-empty JSON, 0 characters of reasoning, 29 to 34 completion tokens. With the field not sent: about 560 characters of reasoning first, 171 to 179 tokens |
+| `docker compose config` with no `.env` | Resolves; the pull and the worker both get `nemotron-3-nano:4b` |
+| News fallback, live | GDELT timed out; the RSS feed returned 30 headlines inside the six-hour window asked for, each with published time and our fetch time |
+| `make live-check` against the stub | `OK` on a clean page; on a page holding the stub's deliberately malformed trade it reported the missing fields and one dropped trade |
+| Remove each new rule, expect a failing test (9 rules: second pass for `explained`, out-of-window feed items, unreadable zone names, the fallback itself, the fetch timestamp, `reasoning_effort` in the request, its default for the default model, the URL cap) | Each one failed a named test |
 
 One thing these runs showed about model quality: the stand-in model marked a 51.1°F reading as supporting moves in **both** directions on a ">52°F" market. The quote check passed, because the quote is real. Whether a piece of evidence actually bears on the move is still the model's judgement, which is why the model choice matters and why every label is a prompt for review.
 
 ## What is not verified
 
-- **The live Kalshi API.** Blocked on the build network. Field names, the `min_ts` and `cursor` parameters and newest-first ordering are taken from recorded samples and the public docs.
-- **A live GDELT reply.** GDELT answered HTTP 429 on every attempt during the build. The parser is tested against the documented shape.
+- **The live Kalshi API.** Blocked on the build network, and the block was not worked around. Field names, the `min_ts` and `cursor` parameters and newest-first ordering are taken from recorded samples and the public docs. `make live-check` tests exactly these; it has only been run against the stub (where it reports `OK`, and correctly flags the stub's deliberately malformed trade) and against the blocked network (where it reports `request failed`).
+- **A live GDELT reply.** GDELT answered HTTP 429 or timed out on every attempt during the build. The parser is tested against the documented shape. The RSS fallback **was** run live: with GDELT timing out, it returned 30 in-window headlines.
+- **The RSS fallback's terms of use.** The Google News feed states it is for personal, non-commercial use in a feed reader. It is here to keep the demo working when GDELT refuses; a customer deployment needs a licensed news source (see below).
+- **Published times in the RSS feed** are the publisher's claim. We record our own fetch time next to each, and drop items dated in the future, but for a move that happened before we fetched, we cannot prove a headline was public at the time it claims.
+- **The default model inside Docker.** The benchmark and the `reasoning_effort` check ran on the Mac's own Ollama. The compose Ollama container has not been run with `nemotron-3-nano:4b`.
 - **The station table** in `seed/stations.json` (series ticker → NWS station) is from memory of Kalshi's weather series and needs checking.
 - **CI** (`.github/workflows/ci.yml`) has not run.
 

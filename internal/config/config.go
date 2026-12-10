@@ -36,6 +36,9 @@ type LLM struct {
 	Model   string
 	APIKey  string
 	Timeout time.Duration
+	// ReasoningEffort is sent as reasoning_effort when set. "none" stops a thinking model
+	// from spending its whole token budget on reasoning and returning empty content.
+	ReasoningEffort string
 }
 
 type Sources struct {
@@ -43,6 +46,7 @@ type Sources struct {
 	NWSURL    string
 	GDELTURL  string
 	UserAgent string
+	RSSURL    string // news fallback when GDELT fails: an RSS search endpoint taking ?q=
 	Stations  string // path to seed/stations.json
 	Timeout   time.Duration
 }
@@ -164,15 +168,17 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		GroupID:       e.str("GROUP_ID", "explainer"),
 		DatabaseURL:   e.str("DATABASE_URL", ""),
 		LLM: LLM{
-			BaseURL: e.url("LLM_BASE_URL", "http://ollama:11434/v1"),
-			Model:   e.str("LLM_MODEL", ""), // TODO(owner): no default until the benchmark picks one
-			APIKey:  e.opt("LLM_API_KEY"),
-			Timeout: e.duration("LLM_TIMEOUT", 120*time.Second),
+			BaseURL:         e.url("LLM_BASE_URL", "http://ollama:11434/v1"),
+			Model:           e.str("LLM_MODEL", DefaultModel),
+			APIKey:          e.opt("LLM_API_KEY"),
+			Timeout:         e.duration("LLM_TIMEOUT", 120*time.Second),
+			ReasoningEffort: e.opt("LLM_REASONING_EFFORT"),
 		},
 		Sources: Sources{
 			KalshiURL: e.url("KALSHI_BASE_URL", "https://external-api.kalshi.com/trade-api/v2"),
 			NWSURL:    e.url("NWS_BASE_URL", "https://api.weather.gov"),
 			GDELTURL:  e.url("GDELT_BASE_URL", "https://api.gdeltproject.org"),
+			RSSURL:    e.url("NEWS_RSS_URL", "https://news.google.com/rss/search"),
 			UserAgent: e.str("HTTP_USER_AGENT", "market-integrity-watch/0.1 (take-home exercise)"),
 			Stations:  e.str("STATIONS_FILE", "seed/stations.json"),
 			Timeout:   e.duration("FETCH_TIMEOUT", 10*time.Second),
@@ -191,7 +197,14 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		BaseURL: firstNonEmpty(e.opt("VERIFY_BASE_URL"), c.LLM.BaseURL),
 		Model:   firstNonEmpty(e.opt("VERIFY_MODEL"), c.LLM.Model),
 		APIKey:  firstNonEmpty(e.opt("VERIFY_API_KEY"), c.LLM.APIKey),
-		Timeout: c.LLM.Timeout,
+		Timeout: c.LLM.Timeout, ReasoningEffort: c.LLM.ReasoningEffort,
+	}
+	c.LLM.ReasoningEffort = Effort(c.LLM)
+	c.Verify.ReasoningEffort = Effort(c.Verify)
+	switch c.LLM.ReasoningEffort {
+	case "", "none", "minimal", "low", "medium", "high":
+	default:
+		e.check(false, "LLM_REASONING_EFFORT must be empty, none, minimal, low, medium or high")
 	}
 	e.check(c.Thresholds.Verify > 0 && c.Thresholds.Verify < c.Thresholds.Publish && c.Thresholds.Publish <= 1,
 		"need 0 < CONF_VERIFY < CONF_PUBLISH <= 1")
@@ -201,6 +214,19 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 	e.check(c.Attempts >= 1, "HANDLER_ATTEMPTS must be at least 1")
 	e.check(c.BreakerAfter >= 1, "BREAKER_FAILURES must be at least 1")
 	return c, errors.Join(e.errs...)
+}
+
+// DefaultModel is the model the benchmark picked. It is a thinking model: without
+// reasoning_effort=none it can spend the whole token budget thinking and return empty content.
+const DefaultModel = "nemotron-3-nano:4b"
+
+// Effort is the configured reasoning effort, or "none" for the default model when nothing is set.
+// Other models get no reasoning_effort field unless asked, because not every server accepts it.
+func Effort(l LLM) string {
+	if l.ReasoningEffort == "" && l.Model == DefaultModel {
+		return "none"
+	}
+	return l.ReasoningEffort
 }
 
 func LoadAPI(getenv func(string) string) (API, error) {

@@ -1,13 +1,11 @@
 # Services: redpanda (dev-container), topic-init, postgres:16, ollama + model-pull init, connect (streams mode), detector, worker, api, kalshi-stub.
 # Healthchecks and depends_on so a clean docker compose up needs no manual steps; only the API is published, on 127.0.0.1:28080.
-# Go services run non-root, read-only, with capabilities dropped; every setting comes from env with a default, except LLM_MODEL.
+# Go services run non-root, read-only, with capabilities dropped; every setting comes from env with a default, so no .env is needed.
 
 name: uc2
 
-# TODO(owner): LLM_MODEL has no default until the benchmark picks one. Until then it must be set in .env
-# (cp .env.example .env). Once chosen, change every ${LLM_MODEL:?...} below to ${LLM_MODEL:-<the model>}
-# so that a plain `docker compose up` needs no setup.
-x-llm-model: &llm-model ${LLM_MODEL:?Set LLM_MODEL in .env - see .env.example}
+# The default model was chosen from `make bench` (see README). Used by both the pull and the worker.
+x-llm-model: &llm-model ${LLM_MODEL:-nemotron-3-nano:4b}
 
 # Database passwords have local-only defaults: Postgres is not published outside the compose network.
 x-go: &go
@@ -162,6 +160,8 @@ services:
       LLM_MODEL: *llm-model
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-120s}
+      # Empty means: "none" for the default model (it is a thinking model), not sent for any other.
+      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-}
       VERIFY_BASE_URL: ${VERIFY_BASE_URL:-}
       VERIFY_MODEL: ${VERIFY_MODEL:-}
       VERIFY_API_KEY: ${VERIFY_API_KEY:-}

@@ -34,7 +34,7 @@ func client(t *testing.T, h http.Handler) (*Client, *atomic.Int32) {
 	t.Cleanup(srv.Close)
 	stations := filepath.Join(t.TempDir(), "stations.json")
 	os.WriteFile(stations, []byte(`{"KXHIGHNY":"KNYC"}`), 0o600)
-	c, err := New(config.Sources{KalshiURL: srv.URL + "/trade-api/v2/", NWSURL: srv.URL, GDELTURL: srv.URL,
+	c, err := New(config.Sources{KalshiURL: srv.URL + "/trade-api/v2/", NWSURL: srv.URL, GDELTURL: srv.URL, RSSURL: srv.URL + "/rss/search",
 		UserAgent: "test-agent", Stations: stations, Timeout: 2 * time.Second})
 	if err != nil {
 		t.Fatal(err)
@@ -167,6 +167,80 @@ func TestNews(t *testing.T) {
 	}
 	if _, err := c.Fetch(ctx, market.News, market.Market{}, "?? !! a", now, now); err == nil {
 		t.Fatal("an empty query must not be sent")
+	}
+}
+
+// The fixture is the start of a real reply recorded on 2026-12-09 from
+// https://news.google.com/rss/search?q=Federal+Reserve+interest+rates&hl=en-US&gl=US&ceid=US:en
+func TestParseRSSRecordedFeed(t *testing.T) {
+	f, err := os.Open("testdata/google_news_rss.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	day := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	items, err := parseRSS(f, day, day.Add(22*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Five items recorded; the 22:30 and 22:11 ones are after the window end and must be dropped.
+	if len(items) != 3 {
+		t.Fatalf("got %d items: %+v", len(items), items)
+	}
+	first := items[0]
+	if !first.Time.Equal(time.Date(2026, 12, 9, 3, 57, 22, 0, time.UTC)) || first.Source != "The New York Times" ||
+		first.Text != "Trump Wrote Directly to Fed Officials to Push for Lower Rates - The New York Times" ||
+		!strings.HasPrefix(first.URL, "https://news.google.com/rss/articles/") {
+		t.Fatalf("%+v", first)
+	}
+	for _, it := range items {
+		if strings.ContainsAny(it.Text, "<>") {
+			t.Fatalf("markup from the description leaked into the text: %q", it.Text)
+		}
+	}
+	if _, err := parseRSS(strings.NewReader("<html><body>Too many requests"), day, day.Add(time.Hour)); err == nil {
+		t.Fatal("a non-feed body must be an error")
+	}
+}
+
+func TestNewsFallsBackToRSS(t *testing.T) {
+	now := time.Now().UTC()
+	feed := `<rss><channel>
+	 <item><title>In window</title><link>https://evil.example/x</link><pubDate>` + now.Add(-30*time.Minute).Format(time.RFC1123) + `</pubDate><source url="https://pub.example">Pub</source></item>
+	 <item><title>Claims the future</title><pubDate>` + now.Add(48*time.Hour).Format(time.RFC1123) + `</pubDate></item>
+	 <item><title>Zone by name</title><pubDate>` + now.Add(-30*time.Minute).Format("Mon, 2 Jan 2006 15:04:05") + ` ZZT</pubDate></item>
+	 <item><title>Numeric zone</title><pubDate>` + now.Add(-20*time.Minute).In(time.FixedZone("", -5*3600)).Format(time.RFC1123Z) + `</pubDate></item>
+	 <item><title>No date</title></item></channel></rss>`
+	rssFails := false
+	var paths []string
+	c, _ := client(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		switch {
+		case r.URL.Path != "/rss/search":
+			w.WriteHeader(http.StatusTooManyRequests) // what GDELT did on every attempt
+		case rssFails:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case !strings.HasPrefix(r.URL.Query().Get("q"), "Fed rates"):
+			t.Errorf("rss query: %q", r.URL.Query().Get("q"))
+		default:
+			fmt.Fprint(w, feed)
+		}
+	}))
+	items, err := c.Fetch(ctx, market.News, market.Market{}, `Fed "rates"`, now.Add(-time.Hour), now)
+	// The future-dated item, the one whose zone we cannot read and the undated one are dropped.
+	if err != nil || len(items) != 2 || items[0].Text != "In window" || items[0].Source != "Pub" || items[1].Text != "Numeric zone" {
+		t.Fatalf("%v %+v", err, items)
+	}
+	if got := items[0].Fetched; got.Before(now) || time.Since(got) > time.Minute {
+		t.Fatalf("our own fetch time must be recorded next to the published time: %v", got)
+	}
+	// Only our two fixed endpoints were called: the link inside the feed is never dialled.
+	if len(paths) != 2 || paths[0] != "/api/v2/doc/doc" || paths[1] != "/rss/search" {
+		t.Fatalf("requests: %v", paths)
+	}
+	c.lastNews, rssFails = time.Time{}, true
+	if items, err := c.Fetch(ctx, market.News, market.Market{}, "Fed rates", now.Add(-time.Hour), now); err == nil || len(items) != 0 {
+		t.Fatalf("both sources down must be an error, so the label is capped at needs_review: %v %+v", err, items)
 	}
 }
 

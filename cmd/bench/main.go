@@ -103,7 +103,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "model\tcalls\tvalid JSON\tcases passed\tfirst-try passes\tsec/call\tlabels")
 	for _, name := range models {
-		client := llm.New(config.LLM{BaseURL: base, Model: name, APIKey: getenv("LLM_API_KEY")}, &http.Client{Timeout: *timeout}, nil)
+		cfg := config.LLM{BaseURL: base, Model: name, APIKey: getenv("LLM_API_KEY"), ReasoningEffort: getenv("LLM_REASONING_EFFORT")}
+		cfg.ReasoningEffort = config.Effort(cfg) // the same default the worker applies
+		client := llm.New(cfg, &http.Client{Timeout: *timeout}, nil)
 		t := &timed{inner: client}
 		passed, firstTry, total := 0, 0, 0
 		var labels []string
@@ -129,8 +131,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 				if fd.Status != market.ExtractionFailed {
 					passed++
 				}
-				// Two calls is the minimum for a full run: one route, one extract, no repairs.
-				if fd.Status != market.ExtractionFailed && t.calls-before == 2 {
+				// The minimum for a full run with no repairs: one route, one extract, and the second pass every "explained" gets.
+				least := 2
+				if fd.Label == market.Explained {
+					least = 3
+				}
+				if fd.Status != market.ExtractionFailed && t.calls-before == least {
 					firstTry++
 				}
 			}
