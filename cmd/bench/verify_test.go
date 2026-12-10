@@ -33,9 +33,22 @@ func TestVerifyBenchCountsAgainstTheCaseFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var file struct{ Cases []verifyCase }
+	var file struct {
+		Test  []int
+		Cases []verifyCase
+	}
 	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
+	}
+	held := map[string]int{}
+	for i, row := range file.Test {
+		if row < 1 || row > len(file.Cases) || slices.Index(file.Test, row) != i {
+			t.Fatalf("test split: bad or repeated row %d", row)
+		}
+		held[file.Cases[row-1].Expect]++
+	}
+	if len(file.Cases) < minRows || len(file.Test) < 15 || len(held) != 3 {
+		t.Fatalf("%d cases, test split %d over %v: want at least %d cases, 15 in the split and all three answers", len(file.Cases), len(file.Test), held, minRows)
 	}
 	var yes, traps, high, highYes int
 	for _, c := range file.Cases {
@@ -69,7 +82,7 @@ func TestVerifyBenchCountsAgainstTheCaseFile(t *testing.T) {
 	}
 	it := strconv.Itoa
 	wrongYes := 2*(n-yes) - 1
-	want := []string{"LABELS ARE DRAFT",
+	want := []string{"LABELS ARE DRAFT", "Rows: " + it(n) + " (dev " + it(n-len(file.Test)) + ", test " + it(len(file.Test)) + "), 2 runs each", "test " + it(len(file.Test)),
 		"all " + it(n), it(2*n-1) + "/" + it(2*n), // usable
 		it(yes) + ".0/" + it(n) + " (" + it(yes) + "-" + it(yes) + ")", // agreement per run
 		it(wrongYes) + " on " + it(n-yes) + " cases",
@@ -91,5 +104,17 @@ func TestVerifyScoreHonoursAcceptableAnswers(t *testing.T) {
 	strict := verifyCase{Expect: "yes"}
 	if strict.decisionOK("no") || !(verifyCase{Expect: "no"}).decisionOK("unclear") || (verifyCase{Expect: "unclear"}).decisionOK("yes") {
 		t.Error("no and unclear are one decision; yes is the other")
+	}
+}
+
+func TestVerifyBenchRefusesAScoreOnASmallSet(t *testing.T) {
+	path := t.TempDir() + "/v.json"
+	os.WriteFile(path, []byte(`{"status":"reviewed","cases":[{"name":"a","expect":"yes","label_confidence":"high","item":{"text":"x"}}]}`), 0o600)
+	var out strings.Builder
+	if err := runVerify(context.Background(), path, 1, []string{"m"}, func(string) explain.LLM { return &script{cases: 1} }, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "Only 1 rows: fewer than 50") || !strings.Contains(got, "(not scored)") || strings.Contains(got, "1/1") {
+		t.Errorf("a one-row set was scored:\n%s", got)
 	}
 }

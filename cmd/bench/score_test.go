@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,15 +27,32 @@ func TestWriteScore(t *testing.T) {
 		{Name: "stops early", Want: expect{Label: "expected", Status: "published"}, Label: "expected", Status: "published"},
 		{Name: "model call failed", Want: explained, Label: "ERROR"},
 	}
+	for i := range outs {
+		outs[i].Row, outs[i].Test = i+1, i < 2 // the first two rows are the test split
+	}
+	// Six rows are too few for an accuracy figure: the counts are withheld, the mismatches are still listed.
 	var b bytes.Buffer
+	writeScore(&b, "m", "draft - awaiting owner review", outs)
+	if got := b.String(); !strings.Contains(got, "Rows: 6 (dev 4, test 2), 6 runs") || !strings.Contains(got, "Only 6 rows: fewer than 50, so no accuracy is reported") ||
+		strings.Contains(got, "route   ") || strings.Contains(got, "test split only") || !strings.Contains(got, "Mismatches (3):") {
+		t.Errorf("a small set must not get a score:\n%s", got)
+	}
+	// With 50 more rows that are all right, run twice each, the same six are scored.
+	for i := range 50 {
+		ok := outcome{Name: "pad", Want: explained, Route: "weather", Label: "explained", Status: "published", Cites: []string{"E3"}, Row: 7 + i}
+		outs = append(outs, ok, ok)
+	}
+	b.Reset()
 	writeScore(&b, "m", "draft - awaiting owner review", outs)
 	got := b.String()
 	for _, want := range []string{
 		"LABELS ARE DRAFT",
-		"route   4/6",
-		"label   4/6 (1 of them by an acceptable alternative)",
-		"status  2/3", // scored for the three runs whose label is the expected one
-		"cites   3/6", // wrong citation, no citation and the failed call are wrong; the alternative's E1 is allowed
+		"Rows: 56 (dev 54, test 2), 106 runs",
+		"route   104/106",
+		"label   104/106 (1 of them by an acceptable alternative)",
+		"status  102/103", // scored only for the runs whose label is the expected one
+		"cites   103/106", // wrong citation, no citation and the failed call are wrong; the alternative's E1 is allowed
+		"test split only (2 rows): route 2/2, label 2/2, status 1/2, cites 1/2",
 		"Mismatches (3):",
 		"wrong citation [labeller confidence: high]: status review, want published; cites [E2 E3], allowed [E3]",
 		"no citation [labeller confidence: high]: route \"news\", want \"weather\"; label needs_review, want explained; cites [], allowed [E3]",
@@ -48,7 +66,7 @@ func TestWriteScore(t *testing.T) {
 		t.Errorf("a run with nothing wrong is listed as a mismatch:\n%s", got)
 	}
 	// Confusion row for "explained": ERROR 1, explained 2, needs_review 2 (columns sorted: ERROR, expected, explained, needs_review).
-	if !strings.Contains(strings.Join(strings.Fields(got), " "), "explained 1 0 2 2") {
+	if !strings.Contains(strings.Join(strings.Fields(got), " "), "explained 1 0 102 2") {
 		t.Errorf("confusion row:\n%s", got)
 	}
 
@@ -68,8 +86,19 @@ func TestCaseFileIsWellFormed(t *testing.T) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		t.Fatal(err)
 	}
-	if f.Status == "" || len(f.Cases) < 12 {
-		t.Fatalf("status %q, %d cases", f.Status, len(f.Cases))
+	if f.Status == "" || len(f.Cases) < minRows {
+		t.Fatalf("status %q, %d cases: the set needs at least %d", f.Status, len(f.Cases), minRows)
+	}
+	// The test split: at least 15 rows, each a real row listed once, and every label in it.
+	held := map[string]int{}
+	for i, row := range f.Test {
+		if row < 1 || row > len(f.Cases) || slices.Index(f.Test, row) != i {
+			t.Fatalf("test split: bad or repeated row %d", row)
+		}
+		held[f.Cases[row-1].Expect.Label]++
+	}
+	if len(f.Test) < 15 || len(held) != 4 {
+		t.Errorf("test split: %d rows over labels %v; want at least 15 and all four labels", len(f.Test), held)
 	}
 	seen := map[string]bool{}
 	for _, c := range f.Cases {

@@ -18,7 +18,12 @@ import (
 )
 
 func runRoute(ctx context.Context, cases []benchCase, repeats int, models []string, client func(model string) explain.LLM, out io.Writer) error {
+	set := len(cases)
 	cases = slices.DeleteFunc(slices.Clone(cases), func(c benchCase) bool { return c.Expect.Route == "" })
+	fmt.Fprintf(out, "Rows: %d of the set's %d reach the route step.\n", len(cases), set)
+	if msg := tooFew(set); msg != "" {
+		fmt.Fprintln(out, msg)
+	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "model\tcases\truns\troute agrees\tcases that flipped\tmodel calls\tsec/call mean\tp95")
 	var misses []string

@@ -30,6 +30,8 @@ type outcome struct {
 	Want                 expect
 	Route, Label, Status string
 	Cites                []string
+	Row                  int  // 1-based row in the case file; repeats of a row share it
+	Test                 bool // the row is in the file's test split
 }
 
 func (o outcome) routeOK() bool { return o.Label != "ERROR" && o.Route == o.Want.Route }
@@ -51,42 +53,88 @@ func (o outcome) citesOK() bool {
 	return !needs || len(o.Cites) > 0
 }
 
+// minRows is the smallest set an accuracy figure is printed for: below it one row moves the number by more than two points.
+const minRows = 50
+
+// tooFew says why no accuracy is printed, or "" when the set is big enough.
+func tooFew(rows int) string {
+	if rows >= minRows {
+		return ""
+	}
+	return fmt.Sprintf("Only %d rows: fewer than %d, so no accuracy is reported for this set. What follows is for reading, not for a score.", rows, minRows)
+}
+
+// tally is the per-field agreement over a set of runs.
+type tally struct{ n, route, label, viaAcceptable, status, statusN, cites int }
+
+func count(outs []outcome) (t tally) {
+	for _, o := range outs {
+		t.n++
+		if o.routeOK() {
+			t.route++
+		}
+		if o.labelOK() {
+			t.label++
+			if o.Label != o.Want.Label {
+				t.viaAcceptable++
+			}
+		}
+		// Status only means something when the label is the expected one.
+		if o.Label == o.Want.Label {
+			t.statusN++
+			if o.Status == o.Want.Status {
+				t.status++
+			}
+		}
+		if o.citesOK() {
+			t.cites++
+		}
+	}
+	return t
+}
+
 func writeScore(w io.Writer, model, status string, outs []outcome) {
 	draft := strings.HasPrefix(strings.ToLower(strings.TrimSpace(status)), "draft")
 	fmt.Fprintf(w, "\nScore for %s against expected labels (status: %q)\n", model, status)
 	if draft {
 		fmt.Fprintln(w, "LABELS ARE DRAFT: nobody has reviewed them yet, so these numbers measure agreement with a draft, not accuracy.")
 	}
-	var route, label, viaAcceptable, status2, statusN, cites int
+	rows, testRows := map[int]bool{}, map[int]bool{}
+	var test []outcome
+	for _, o := range outs {
+		rows[o.Row] = true
+		if o.Test {
+			testRows[o.Row] = true
+			test = append(test, o)
+		}
+	}
+	fmt.Fprintf(w, "Rows: %d (dev %d, test %d), %d runs\n", len(rows), len(rows)-len(testRows), len(testRows), len(outs))
+	refused := tooFew(len(rows))
+	if refused != "" {
+		fmt.Fprintln(w, refused)
+	} else {
+		t := count(outs)
+		fmt.Fprintf(w, "  route   %d/%d\n  label   %d/%d (%d of them by an acceptable alternative)\n  status  %d/%d (only where the label is the expected one)\n  cites   %d/%d\n",
+			t.route, t.n, t.label, t.n, t.viaAcceptable, t.status, t.statusN, t.cites, t.n)
+		if h := count(test); h.n > 0 {
+			fmt.Fprintf(w, "  test split only (%d rows): route %d/%d, label %d/%d, status %d/%d, cites %d/%d\n",
+				len(testRows), h.route, h.n, h.label, h.n, h.status, h.statusN, h.cites, h.n)
+		}
+	}
 	confusion := map[[2]string]int{}
 	var mismatches []string
 	for _, o := range outs {
 		var wrong []string
-		if o.routeOK() {
-			route++
-		} else {
+		if !o.routeOK() {
 			wrong = append(wrong, fmt.Sprintf("route %q, want %q", o.Route, o.Want.Route))
 		}
-		if o.labelOK() {
-			label++
-			if o.Label != o.Want.Label {
-				viaAcceptable++
-			}
-		} else {
+		if !o.labelOK() {
 			wrong = append(wrong, fmt.Sprintf("label %s, want %s", o.Label, o.Want.Label))
 		}
-		// Status only means something when the label is the expected one.
-		if o.Label == o.Want.Label {
-			statusN++
-			if o.Status == o.Want.Status {
-				status2++
-			} else {
-				wrong = append(wrong, fmt.Sprintf("status %s, want %s", o.Status, o.Want.Status))
-			}
+		if o.Label == o.Want.Label && o.Status != o.Want.Status {
+			wrong = append(wrong, fmt.Sprintf("status %s, want %s", o.Status, o.Want.Status))
 		}
-		if o.citesOK() {
-			cites++
-		} else {
+		if !o.citesOK() {
 			wrong = append(wrong, fmt.Sprintf("cites %v, allowed %v", o.Cites, o.Want.Cites))
 		}
 		confusion[[2]string{o.Want.Label, o.Label}]++
@@ -94,9 +142,6 @@ func writeScore(w io.Writer, model, status string, outs []outcome) {
 			mismatches = append(mismatches, fmt.Sprintf("  %s [labeller confidence: %s]: %s", o.Name, o.Want.Confidence, strings.Join(wrong, "; ")))
 		}
 	}
-	n := len(outs)
-	fmt.Fprintf(w, "  route   %d/%d\n  label   %d/%d (%d of them by an acceptable alternative)\n  status  %d/%d (only where the label is the expected one)\n  cites   %d/%d\n",
-		route, n, label, n, viaAcceptable, status2, statusN, cites, n)
 
 	fmt.Fprintln(w, "Confusion (rows: expected label, columns: what the pipeline produced):")
 	var wants, gots []string

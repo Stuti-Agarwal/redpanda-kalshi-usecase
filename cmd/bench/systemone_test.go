@@ -68,7 +68,7 @@ func TestRouteBenchCounts(t *testing.T) {
 	}
 	var out strings.Builder
 	err := runRoute(context.Background(), cases, 2, []string{"m"}, func(string) explain.LLM { return alwaysWeather{} }, &out)
-	if err != nil || !strings.Contains(out.String(), "2/4") || !strings.Contains(out.String(), "b | want news, got weather,weather") {
+	if err != nil || !strings.Contains(out.String(), "2/4") || !strings.Contains(out.String(), "Rows: 2 of the set's 3 reach the route step.") || !strings.Contains(out.String(), "Only 3 rows") || !strings.Contains(out.String(), "b | want news, got weather,weather") {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 }

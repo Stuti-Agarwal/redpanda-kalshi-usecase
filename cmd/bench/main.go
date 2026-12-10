@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -38,8 +39,16 @@ func main() {
 // benchMaxTokens is the worker's default LLM_MAX_TOKENS, so a reply cut short in production is cut short here too.
 const benchMaxTokens = 1500
 
+// benchOptions are the worker's defaults, so the numbers describe the shipped behaviour.
+var benchOptions = explain.Options{
+	Thresholds: explain.Thresholds{Publish: 0.8, Verify: 0.5},
+	Weights:    explain.Weights{Coverage: 0.4, Model: 0.2, Complete: 0.2, Margin: 0.2},
+	NearClose:  10 * time.Minute, NearCloseReview: 2000,
+}
+
 type caseFile struct {
 	Status string      `json:"status"` // starts with "draft" until the owner has reviewed the labels
+	Test   []int       `json:"test"`   // 1-based row numbers held out as the test split; every other row is dev
 	Cases  []benchCase `json:"cases"`
 }
 
@@ -131,12 +140,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	if *route {
 		return runRoute(ctx, cases, *repeats, models, client, out)
 	}
-	// The same defaults the worker uses, so the numbers describe the shipped behaviour.
-	opts := explain.Options{
-		Thresholds: explain.Thresholds{Publish: 0.8, Verify: 0.5},
-		Weights:    explain.Weights{Coverage: 0.4, Model: 0.2, Complete: 0.2, Margin: 0.2},
-		NearClose:  10 * time.Minute, NearCloseReview: 2000,
-	}
+	opts := benchOptions
 
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "model\tcalls\tvalid JSON\tcases passed\tfirst-try passes\tsec/call\tlabels")
@@ -145,7 +149,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 		passed, firstTry, total := 0, 0, 0
 		var labels []string
 		var outs []outcome
-		for _, c := range cases {
+		for i, c := range cases {
+			row, held := i+1, slices.Contains(file.Test, i+1)
 			for range *repeats {
 				total++
 				f := fixed{c}
@@ -161,11 +166,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 					// A timeout or a refused call is a result too: record it and go on to the next case.
 					fmt.Fprintf(os.Stderr, "bench: %s on %q: %v\n", name, c.Name, err)
 					labels = append(labels, "ERROR")
-					outs = append(outs, outcome{Name: c.Name, Want: c.Expect, Label: "ERROR"})
+					outs = append(outs, outcome{Name: c.Name, Want: c.Expect, Label: "ERROR", Row: row, Test: held})
 					continue
 				}
 				labels = append(labels, string(fd.Label))
-				o2 := outcome{Name: c.Name, Want: c.Expect, Route: string(fd.Kind), Label: string(fd.Label), Status: string(fd.Status)}
+				o2 := outcome{Name: c.Name, Want: c.Expect, Route: string(fd.Kind), Label: string(fd.Label), Status: string(fd.Status), Row: row, Test: held}
 				for _, e := range fd.Evidence {
 					o2.Cites = append(o2.Cites, e.ID)
 				}

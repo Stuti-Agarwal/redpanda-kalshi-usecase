@@ -51,10 +51,10 @@ type verifyStats struct {
 }
 
 // score counts answers[case][repeat] for the cases keep selects.
-func score(cases []verifyCase, answers [][]string, keep func(verifyCase) bool) verifyStats {
+func score(cases []verifyCase, answers [][]string, keep func(i int, c verifyCase) bool) verifyStats {
 	var s verifyStats
 	for i, c := range cases {
-		if !keep(c) {
+		if !keep(i, c) {
 			continue
 		}
 		s.cases++
@@ -115,6 +115,7 @@ func runVerify(ctx context.Context, path string, repeats int, models []string, c
 	}
 	var file struct {
 		Status string       `json:"status"`
+		Test   []int        `json:"test"` // 1-based row numbers held out as the test split
 		Cases  []verifyCase `json:"cases"`
 	}
 	if err := json.Unmarshal(raw, &file); err != nil {
@@ -122,6 +123,11 @@ func runVerify(ctx context.Context, path string, repeats int, models []string, c
 	}
 	if strings.HasPrefix(file.Status, "draft") {
 		fmt.Fprintln(out, "LABELS ARE DRAFT: these numbers measure agreement with a draft, not accuracy.")
+	}
+	fmt.Fprintf(out, "Rows: %d (dev %d, test %d), %d runs each\n", len(file.Cases), len(file.Cases)-len(file.Test), len(file.Test), repeats)
+	refused := tooFew(len(file.Cases))
+	if refused != "" {
+		fmt.Fprintln(out, refused)
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "model\tcases\tusable\tagree per run: mean (min-max)\tsame publish decision\twrong yes\ttraps\tcases that flipped\tsec/call mean\tp95")
@@ -155,10 +161,16 @@ func runVerify(ctx context.Context, path string, repeats int, models []string, c
 			total += s
 		}
 		timing := fmt.Sprintf("%.1f\t%.1f", total/float64(max(len(secs), 1)), secs[min(len(secs)*95/100, len(secs)-1)])
-		all := score(file.Cases, answers, func(verifyCase) bool { return true })
-		high := score(file.Cases, answers, func(c verifyCase) bool { return c.Confidence == "high" })
-		fmt.Fprintf(tw, "%s\tall %d\t%s\t%s\n", name, all.cases, all.row(), timing)
-		fmt.Fprintf(tw, "%s\thigh %d\t%s\t\t\n", name, high.cases, high.row())
+		all := score(file.Cases, answers, func(int, verifyCase) bool { return true })
+		high := score(file.Cases, answers, func(_ int, c verifyCase) bool { return c.Confidence == "high" })
+		test := score(file.Cases, answers, func(i int, _ verifyCase) bool { return slices.Contains(file.Test, i+1) })
+		if refused != "" {
+			fmt.Fprintf(tw, "%s\tall %d\t(not scored)\t\t\t\t\t\t%s\n", name, all.cases, timing)
+		} else {
+			fmt.Fprintf(tw, "%s\tall %d\t%s\t%s\n", name, all.cases, all.row(), timing)
+			fmt.Fprintf(tw, "%s\thigh %d\t%s\t\t\n", name, high.cases, high.row())
+			fmt.Fprintf(tw, "%s\ttest %d\t%s\t\t\n", name, test.cases, test.row())
+		}
 		if err := tw.Flush(); err != nil {
 			return err
 		}
