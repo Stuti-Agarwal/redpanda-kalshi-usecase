@@ -24,6 +24,7 @@ const evil = `<script>alert(1)</script>`
 type fakeReader struct {
 	got store.Filter
 	err error
+	fd  *market.Finding // served by Get instead of finding() when set
 }
 
 func finding() market.Finding {
@@ -46,6 +47,9 @@ func (f *fakeReader) List(_ context.Context, fl store.Filter) ([]market.Finding,
 
 func (f *fakeReader) Get(_ context.Context, id string) (market.Finding, bool, error) {
 	fd := finding()
+	if f.fd != nil {
+		fd = *f.fd
+	}
 	return fd, id == fd.ID, f.err
 }
 
@@ -118,6 +122,23 @@ func TestPagesEscapeEverythingFromOutside(t *testing.T) {
 	_, body := get(t, r, "/finding/KXHIGHNY-26DEC08-T52:2026-12-08T19:00:00Z")
 	if !strings.Contains(body, `href="https://good.example/a" rel="noopener noreferrer"`) {
 		t.Error("the https evidence link is missing or lacks rel")
+	}
+}
+
+func TestDetailSaysHowANearCloseFindingWasProduced(t *testing.T) {
+	const path = "/finding/KXHIGHNY-26DEC08-T52:2026-12-08T19:00:00Z"
+	fd := finding()
+	fd.Label, fd.Status = market.Expected, market.Review
+	_, body := get(t, &fakeReader{fd: &fd}, path)
+	if !strings.Contains(body, "No model was used") || !strings.Contains(body, "review queue because of its size (4210 contracts)") || strings.Contains(body, "The model selects evidence") {
+		t.Errorf("near close, large:\n%s", body)
+	}
+	fd.Status = market.Published
+	if _, body = get(t, &fakeReader{fd: &fd}, path); !strings.Contains(body, "No model was used") || strings.Contains(body, "because of its size") {
+		t.Error("near close, small: the size note must not show")
+	}
+	if _, body = get(t, &fakeReader{}, path); strings.Contains(body, "No model was used") || !strings.Contains(body, "The model selects evidence") {
+		t.Error("an ordinary finding must describe the model steps")
 	}
 }
 

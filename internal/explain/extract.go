@@ -1,6 +1,6 @@
 // Extraction step: the model cites evidence ids with quotes and writes a summary; invalid output is retried at most twice with the errors appended.
 // Returns ErrInvalidOutput when the cap is reached.
-// The evidence order can be reversed for the verify pass.
+// The verify step is a different question and lives in verify.go.
 
 package explain
 
@@ -26,8 +26,8 @@ const maxEcho = 600
 // problems left after the last retry is still returned: bad citations are already dropped
 // and an unusable summary is empty, so the caller can go on with what was verified.
 // "Best" is the reply with the fewest problems, the later one on a tie: a retry can be worse than the reply before it.
-func (p *Pipeline) extract(ctx context.Context, llm LLM, mv market.Move, m market.Market, items []market.Item, reversed bool) (Extraction, int, error) {
-	system, user, schema := extractPrompt(mv, m, items, reversed)
+func (p *Pipeline) extract(ctx context.Context, llm LLM, mv market.Move, m market.Market, items []market.Item) (Extraction, int, error) {
+	system, user, schema := extractPrompt(mv, m, items)
 	var (
 		best     Extraction
 		bestErrs = -1

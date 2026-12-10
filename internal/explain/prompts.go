@@ -1,4 +1,4 @@
-// Prompt text and JSON schemas for the route and extract steps, and the prompt version constant.
+// Prompt text and JSON schemas for the route, extract and verify steps, and the prompt version constant.
 // Untrusted text is sanitised and wrapped in delimiters it cannot close.
 // Changing a prompt means bumping PromptVersion so findings are recomputed.
 
@@ -14,7 +14,7 @@ import (
 )
 
 // PromptVersion is stored with every finding. Bump it when a prompt, schema or rule changes.
-const PromptVersion = "explain-v2"
+const PromptVersion = "explain-v3"
 
 const (
 	maxTitle    = 300
@@ -47,28 +47,45 @@ Reply with JSON: {"relevant": [{"id": "E1", "quote": "<short phrase copied exact
 
 var extractSchema = []byte(`{"type":"object","additionalProperties":false,"required":["relevant","summary","confidence"],"properties":{"relevant":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","quote","supports"],"properties":{"id":{"type":"string"},"quote":{"type":"string"},"supports":{"type":"string","enum":["yes","no"]}}}},"summary":{"type":"string"},"confidence":{"type":"number"}}}`)
 
+const verifySystem = `You check one claim about a prediction market. You get the market, a price move and ONE piece of public evidence.
+Answer only this: does this evidence, on its own, point the same way as the move?
+Reply with JSON: {"answer": "yes" | "no" | "unclear", "reason": "<one short neutral sentence>"}
+- "yes": the evidence makes the Yes outcome more likely and the move was UP, or less likely and the move was DOWN.
+- "no": the evidence points the other way.
+- "unclear": the evidence is about something else, or it does not say enough to tell.
+- When the market has a number in it, compare the evidence's number with it before you answer. A reading that has not crossed the line does not support a move UP.
+- Never guess who traded or why, and never use the words manipulation, insider, fraud, illegal or cheating.
+` + guard
+
+var verifySchema = []byte(`{"type":"object","additionalProperties":false,"required":["answer","reason"],"properties":{"answer":{"type":"string","enum":["yes","no","unclear"]},"reason":{"type":"string"}}}`)
+
 func routePrompt(m market.Market) (system, user string, schema []byte) {
 	return routeSystem, marketBlock(m), routeSchema
 }
 
-func extractPrompt(mv market.Move, m market.Market, items []market.Item, reversed bool) (system, user string, schema []byte) {
-	dir := "DOWN (the Yes outcome became less likely)"
-	if mv.Up() {
-		dir = "UP (the Yes outcome became more likely)"
-	}
+func extractPrompt(mv market.Move, m market.Market, items []market.Item) (system, user string, schema []byte) {
 	var b strings.Builder
-	b.WriteString(marketBlock(m))
-	fmt.Fprintf(&b, "\n\nMOVE: the Yes price went %s from %.2f to %.2f dollars between %s and %s.\n\nEVIDENCE:\n",
-		dir, mv.PriceFrom, mv.PriceTo, mv.WindowStart.UTC().Format(time.RFC3339), mv.WindowEnd.UTC().Format(time.RFC3339))
-	for i := range items {
-		it := items[i]
-		if reversed { // the verify pass shows the same items in the opposite order
-			it = items[len(items)-1-i]
-		}
+	b.WriteString(moveBlock(mv, m))
+	for _, it := range items {
 		// The source name stays out of the prompt: it is outside data and the model does not need it.
 		fmt.Fprintf(&b, "[%s] %s\n%s\n", it.ID, it.Time.UTC().Format(time.RFC3339), wrapUntrusted("ITEM", it.Text))
 	}
 	return extractSystem, b.String(), extractSchema
+}
+
+// verifyPrompt shows one item and no timestamps: whether it came before the move is the rule's question, not the model's.
+func verifyPrompt(mv market.Move, m market.Market, it market.Item) (system, user string, schema []byte) {
+	return verifySystem, moveBlock(mv, m) + wrapUntrusted("ITEM", Sanitize(it.Text, maxItemText)) + "\n", verifySchema
+}
+
+// moveBlock is the market, the move and the heading the evidence follows.
+func moveBlock(mv market.Move, m market.Market) string {
+	dir := "DOWN (the Yes outcome became less likely)"
+	if mv.Up() {
+		dir = "UP (the Yes outcome became more likely)"
+	}
+	return marketBlock(m) + fmt.Sprintf("\n\nMOVE: the Yes price went %s from %.2f to %.2f dollars between %s and %s.\n\nEVIDENCE:\n",
+		dir, mv.PriceFrom, mv.PriceTo, mv.WindowStart.UTC().Format(time.RFC3339), mv.WindowEnd.UTC().Format(time.RFC3339))
 }
 
 func marketBlock(m market.Market) string {

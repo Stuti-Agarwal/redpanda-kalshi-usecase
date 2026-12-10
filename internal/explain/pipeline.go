@@ -137,7 +137,7 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 	}
 
 	// Step 2: extract, with the repair loop.
-	ext, n, err := p.extract(ctx, p.d.LLM, mv, m, items, false)
+	ext, n, err := p.extract(ctx, p.d.LLM, mv, m, items)
 	f.ModelCalls += n
 	if errors.Is(err, ErrInvalidOutput) {
 		f.Status = market.ExtractionFailed
@@ -177,15 +177,18 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 	case ActPublish:
 		f.Status = market.Published
 	case ActVerify:
-		// A second extraction over the same evidence in reverse order must reach the same label.
-		// It catches unstable output, not a systematic error shared by both passes.
-		ext2, n2, err := p.extract(ctx, p.d.Verifier, mv, m, items, true)
-		f.ModelCalls += n2
-		if err != nil && !errors.Is(err, ErrInvalidOutput) {
+		// A narrower question than the extraction: shown only the item the label rests on, does it
+		// point the way the move went? A different question, and a different model when VERIFY_MODEL is set,
+		// so it does not simply repeat the first pass's mistake. Only a clean "yes" publishes.
+		v, err := Verify(ctx, p.d.Verifier, mv, m, dec.By.Item)
+		f.ModelCalls++
+		if err != nil {
 			return f, false, err
 		}
-		if err == nil && Decide(mv, ext2.Supporting, f.EvidenceComplete, tol).Label == dec.Label {
+		if v.Answer == "yes" {
 			f.Status = market.Published
+		} else {
+			f.Explanation += reviewNote(v, dec.By.ID)
 		}
 	}
 	return f, false, nil

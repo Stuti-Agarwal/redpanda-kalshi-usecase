@@ -1,4 +1,4 @@
-// Model benchmark: runs eval/cases.json through the real pipeline (route, extract, rules, second pass) for each model named on the command line.
+// Model benchmark: runs eval/cases.json through the real pipeline (route, extract, rules, verify) for each model named on the command line.
 // Prints valid-JSON rate, validation pass rate and seconds per call per model, then scores the findings against the cases' expected labels.
 // Evidence for choosing LLM_MODEL; it does not choose.
 
@@ -86,12 +86,25 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	casesPath := fs.String("cases", "eval/cases.json", "benchmark cases")
 	repeats := fs.Int("n", 1, "runs per case")
 	timeout := fs.Duration("timeout", 3*time.Minute, "per model call")
+	verify := fs.String("verify", "", "run only the verify question over this file (eval/verify_cases.json) instead of the pipeline")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	models := fs.Args()
 	if len(models) == 0 {
-		return fmt.Errorf("usage: bench [-n runs] [-cases file] MODEL [MODEL...]   (LLM_BASE_URL and LLM_API_KEY from env)")
+		return fmt.Errorf("usage: bench [-n runs] [-cases file | -verify file] MODEL [MODEL...]   (LLM_BASE_URL and LLM_API_KEY from env)")
+	}
+	base := getenv("LLM_BASE_URL")
+	if base == "" {
+		base = "http://localhost:11434/v1"
+	}
+	client := func(name string) explain.LLM {
+		cfg := config.LLM{BaseURL: base, Model: name, APIKey: getenv("LLM_API_KEY"), ReasoningEffort: getenv("LLM_REASONING_EFFORT")}
+		cfg.ReasoningEffort = config.Effort(cfg) // the same default the worker applies
+		return llm.New(cfg, &http.Client{Timeout: *timeout}, nil)
+	}
+	if *verify != "" {
+		return runVerify(ctx, *verify, models, client, out)
 	}
 	raw, err := os.ReadFile(*casesPath)
 	if err != nil {
@@ -102,10 +115,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 		return fmt.Errorf("%s: %w", *casesPath, err)
 	}
 	cases := file.Cases
-	base := getenv("LLM_BASE_URL")
-	if base == "" {
-		base = "http://localhost:11434/v1"
-	}
 	// The same defaults the worker uses, so the numbers describe the shipped behaviour.
 	opts := explain.Options{
 		Thresholds: explain.Thresholds{Publish: 0.8, Verify: 0.5},
@@ -116,10 +125,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "model\tcalls\tvalid JSON\tcases passed\tfirst-try passes\tsec/call\tlabels")
 	for _, name := range models {
-		cfg := config.LLM{BaseURL: base, Model: name, APIKey: getenv("LLM_API_KEY"), ReasoningEffort: getenv("LLM_REASONING_EFFORT")}
-		cfg.ReasoningEffort = config.Effort(cfg) // the same default the worker applies
-		client := llm.New(cfg, &http.Client{Timeout: *timeout}, nil)
-		t := &timed{inner: client}
+		t := &timed{inner: client(name)}
 		passed, firstTry, total := 0, 0, 0
 		var labels []string
 		var outs []outcome
@@ -151,7 +157,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 				if fd.Status != market.ExtractionFailed {
 					passed++
 				}
-				// The minimum for a full run with no repairs: one route, one extract, and the second pass every "explained" gets.
+				// The minimum for a full run with no repairs: one route, one extract, and the verify call every "explained" gets.
 				least := 2
 				if fd.Label == market.Explained {
 					least = 3

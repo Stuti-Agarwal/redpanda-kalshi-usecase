@@ -20,10 +20,11 @@ type fakeLLM struct {
 	replies []string
 	err     error
 	users   []string
+	systems []string
 }
 
-func (f *fakeLLM) Complete(_ context.Context, _, user string, _ []byte) (string, error) {
-	f.users = append(f.users, user)
+func (f *fakeLLM) Complete(_ context.Context, system, user string, _ []byte) (string, error) {
+	f.users, f.systems = append(f.users, user), append(f.systems, system)
 	if f.err != nil {
 		return "", f.err
 	}
@@ -88,7 +89,12 @@ func run(t *testing.T, w *fakeWorld, main, verifier *fakeLLM, mv market.Move) (m
 	return p.Run(context.Background(), mv, 42)
 }
 
-func agrees() *fakeLLM { return &fakeLLM{replies: []string{citeBefore}} }
+const (
+	verifyYes = `{"answer":"yes","reason":"53.1°F is above the 52° line."}`
+	verifyNo  = `{"answer":"no","reason":"The reading is below the line."}`
+)
+
+func agrees() *fakeLLM { return &fakeLLM{replies: []string{verifyYes}} }
 
 func TestHappyPathPublishesExplained(t *testing.T) {
 	llm := &fakeLLM{replies: []string{routeWeather, citeBefore}}
@@ -108,16 +114,45 @@ func TestHappyPathPublishesExplained(t *testing.T) {
 	}
 }
 
-func TestExplainedNeverPublishesOnOnePass(t *testing.T) {
-	// Same top-band case as the happy path, but the second pass points at evidence after the move.
-	f, _, err := run(t, world(), &fakeLLM{replies: []string{routeWeather, citeBefore}}, &fakeLLM{replies: []string{citeAfter}}, testMv)
-	if err != nil || f.Label != market.Explained || f.Status != market.Review || f.ModelCalls != 3 || f.Confidence < thresh.Publish {
-		t.Fatalf("disagreement must go to review: %+v %v", f, err)
+func TestExplainedPublishesOnlyOnAVerifyYes(t *testing.T) {
+	// Same top-band case as the happy path. Anything but "yes" from the second check means review, with the reason shown.
+	for reply, note := range map[string]string{
+		verifyNo:                           `the second check answered "no" on E1: The reading is below the line.`,
+		`{"answer":"unclear","reason":""}`: `the second check answered "unclear" on E1.`,
+		`{"answer":"no","reason":"This is insider manipulation."}`: `the second check answered "no" on E1.`,
+		`{"answer":"maybe","reason":"x"}`:                          `the second check on E1 gave no usable answer.`,
+		`not json`:                                                 `the second check on E1 gave no usable answer.`,
+	} {
+		f, _, err := run(t, world(), &fakeLLM{replies: []string{routeWeather, citeBefore}}, &fakeLLM{replies: []string{reply}}, testMv)
+		if err != nil || f.Label != market.Explained || f.Status != market.Review || f.ModelCalls != 3 || f.Confidence < thresh.Publish {
+			t.Fatalf("%s: must go to review: %+v %v", reply, f, err)
+		}
+		if !strings.HasSuffix(f.Explanation, note) || forbidden(f.Explanation) {
+			t.Errorf("%s: explanation %q", reply, f.Explanation)
+		}
 	}
-	// A second pass that never returns valid output is not agreement either.
-	f, _, err = run(t, world(), &fakeLLM{replies: []string{routeWeather, citeBefore}}, &fakeLLM{replies: []string{"x", "y", "z"}}, testMv)
-	if err != nil || f.Status != market.Review || f.ModelCalls != 5 {
-		t.Fatalf("invalid second pass must go to review: %+v %v", f, err)
+	// A failed call is an infrastructure error: nothing is published and the record is retried.
+	if _, _, err := run(t, world(), &fakeLLM{replies: []string{routeWeather, citeBefore}}, &fakeLLM{}, testMv); err == nil {
+		t.Fatal("verifier failure was swallowed")
+	}
+}
+
+func TestVerifyAsksAboutTheDecidingItemOnly(t *testing.T) {
+	// Two supporting items before the move: the label rests on the later one, and that is the one shown.
+	w := world()
+	w.items[1].Time = ws.Add(-2 * time.Minute)
+	both := `{"relevant":[{"id":"E1","quote":"observed temperature 53.1°F","supports":"yes"},{"id":"E2","quote":"observed temperature 54.0°F","supports":"yes"}],"summary":"Readings above 52°F were observed before the move.","confidence":0.9}`
+	v := agrees()
+	f, _, err := run(t, w, &fakeLLM{replies: []string{routeWeather, both}}, v, testMv)
+	if err != nil || f.Status != market.Published || f.LeadTimeSeconds != 120 {
+		t.Fatalf("%+v %v", f, err)
+	}
+	u := v.users[0]
+	if !strings.Contains(u, "54.0°F") || strings.Contains(u, "53.1°F") || !strings.Contains(u, "UP") || strings.Contains(u, "[E") {
+		t.Fatalf("verify prompt:\n%s", u)
+	}
+	if v.systems[0] != verifySystem {
+		t.Fatal("verify used another system prompt")
 	}
 }
 
@@ -274,29 +309,16 @@ func TestMiddleBandVerifies(t *testing.T) {
 	half := `{"relevant":[{"id":"E1","quote":"observed temperature 53.1°F","supports":"yes"},{"id":"E2","quote":"made up","supports":"yes"}],"summary":"A reading above 52°F was observed.","confidence":0.9}`
 	extract := []string{routeWeather, half, half, half}
 
-	agree := &fakeLLM{replies: []string{citeBefore}}
-	f, _, err := run(t, world(), &fakeLLM{replies: extract}, agree, testMv)
+	f, _, err := run(t, world(), &fakeLLM{replies: extract}, agrees(), testMv)
 	if err != nil || f.Status != market.Published || f.Label != market.Explained || f.ModelCalls != 5 {
 		t.Fatalf("agree: %+v %v", f, err)
 	}
 	if f.Confidence >= thresh.Publish || f.Confidence < thresh.Verify {
 		t.Fatalf("this case must sit in the verify band, got %.2f", f.Confidence)
 	}
-	// The verify pass sees the evidence in the opposite order.
-	if u := agree.users[0]; strings.Index(u, "[E2]") > strings.Index(u, "[E1]") {
-		t.Fatal("verify pass did not reverse the evidence")
-	}
-
-	disagree := &fakeLLM{replies: []string{citeAfter}}
-	f, _, err = run(t, world(), &fakeLLM{replies: extract}, disagree, testMv)
+	f, _, err = run(t, world(), &fakeLLM{replies: extract}, &fakeLLM{replies: []string{verifyNo}}, testMv)
 	if err != nil || f.Status != market.Review || f.Label != market.Explained {
 		t.Fatalf("disagree: %+v %v", f, err)
-	}
-
-	garbage := &fakeLLM{replies: []string{"x", "y", "z"}}
-	f, _, err = run(t, world(), &fakeLLM{replies: extract}, garbage, testMv)
-	if err != nil || f.Status != market.Review {
-		t.Fatalf("verifier garbage: %+v %v", f, err)
 	}
 }
 

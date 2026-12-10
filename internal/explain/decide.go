@@ -12,9 +12,10 @@ import (
 
 type Decision struct {
 	Label  market.Label
-	Before bool          // public information existed before the move
-	Lead   time.Duration // window start minus the latest earlier evidence; 0 unless Before
-	Margin time.Duration // distance between the deciding evidence and the window start
+	Before bool            // public information existed before the move
+	Lead   time.Duration   // window start minus the latest earlier evidence; 0 unless Before
+	Margin time.Duration   // distance between the deciding evidence and the window start
+	By     market.Citation // the deciding evidence: the latest before the move, or the earliest after it
 }
 
 // tolerance is how far after the window start evidence still counts as "before".
@@ -32,24 +33,25 @@ func tolerance(kind market.Kind) time.Duration {
 func Decide(mv market.Move, cites []market.Citation, complete bool, tol time.Duration) Decision {
 	cut := mv.WindowStart.Add(tol)
 	var latestBefore, earliestAfter time.Time
+	var before, after market.Citation
 	for _, c := range cites {
 		if !c.Time.After(cut) {
 			if c.Time.After(latestBefore) {
-				latestBefore = c.Time
+				latestBefore, before = c.Time, c
 			}
 		} else if c.TimeKind != market.TimeSeen && (earliestAfter.IsZero() || c.Time.Before(earliestAfter)) {
 			// A crawler's first-seen time can be hours after publication, so "seen after the move"
 			// does not show the information came after it. Such an item cannot make a move unexplained.
-			earliestAfter = c.Time
+			earliestAfter, after = c.Time, c
 		}
 	}
 	switch {
 	case !latestBefore.IsZero():
 		lead := max(mv.WindowStart.Sub(latestBefore), 0)
-		return Decision{Label: market.Explained, Before: true, Lead: lead, Margin: cut.Sub(latestBefore)}
+		return Decision{Label: market.Explained, Before: true, Lead: lead, Margin: cut.Sub(latestBefore), By: before}
 	case !earliestAfter.IsZero() && complete:
 		// The interesting case: the price moved first and the public information came later.
-		return Decision{Label: market.Unexplained, Margin: earliestAfter.Sub(cut)}
+		return Decision{Label: market.Unexplained, Margin: earliestAfter.Sub(cut), By: after}
 	default:
 		// No evidence, or a source failed: absence of evidence is not evidence of anything.
 		return Decision{Label: market.NeedsReview}
