@@ -1,4 +1,4 @@
-# Short aliases: up, down, test, lint (go vet + connect lint + connect test), bench, bench-verify, live-check, replay-dlq.
+# Short aliases: up, down, migrate, migrate-status, test, lint (go vet + connect lint + connect test), bench, bench-verify, live-check, replay-dlq.
 # Each target wraps one command so the README can show either form.
 # Nothing here that CI does not also run.
 
@@ -6,7 +6,7 @@ CONNECT_IMAGE := docker.redpanda.com/redpandadata/connect:4.122.0
 CONNECT := docker run --rm -v $(CURDIR)/connect:/connect:ro -w /connect -e CONNECT_DATABASE_URL=postgres://lint:lint@localhost/lint $(CONNECT_IMAGE)
 MODELS ?=
 
-.PHONY: up down test lint bench bench-verify replay-dlq live-check
+.PHONY: up down test lint migrate migrate-status bench bench-verify replay-dlq live-check
 
 up:
 	docker compose up --build
@@ -22,6 +22,13 @@ lint:
 	go vet ./...
 	$(CONNECT) lint -r resources.yaml streams/ingest_trades.yaml streams/sink_findings.yaml streams/recheck.yaml live_check.yaml
 	$(CONNECT) test tests/ingest_trades_test.yaml
+
+# Apply any migration in db/migrations that the database does not have yet. `up` does this by itself; this is for a running stack.
+migrate:
+	docker compose run --rm migrate up
+
+migrate-status:
+	docker compose run --rm migrate status
 
 # make bench MODELS="model-a model-b"   (uses the Ollama on this machine unless LLM_BASE_URL is set)
 bench:

@@ -1,4 +1,4 @@
-# Services: redpanda (dev-container), topic-init, postgres:16, ollama + model-pull init, connect (streams mode), detector, worker, api, kalshi-stub.
+# Services: redpanda (dev-container), topic-init, postgres:16, db-roles + migrate (goose) init, ollama + model-pull init, connect (streams mode), detector, worker, api, kalshi-stub.
 # Healthchecks and depends_on so a clean docker compose up needs no manual steps; only the API is published, on 127.0.0.1:28080 (its ops routes are on :9090, not published).
 # Go services run non-root, read-only, with capabilities dropped; every setting comes from env with a default, so no .env is needed.
 
@@ -51,18 +51,49 @@ services:
     environment:
       POSTGRES_DB: integrity
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the server that runs during first-time setup listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "integrity"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  # One-shot, every start: creates the roles if missing and sets their passwords. The only user of the superuser.
+  db-roles:
+    image: postgres:16
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: integrity
+      PGPASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
+      MIGRATE_DB_PASSWORD: ${MIGRATE_DB_PASSWORD:-local-dev-only}
       CONNECT_DB_PASSWORD: ${CONNECT_DB_PASSWORD:-local-dev-only}
       WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:-local-dev-only}
       API_DB_PASSWORD: ${API_DB_PASSWORD:-local-dev-only}
     volumes:
-      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-      - ./db/init.sh:/docker-entrypoint-initdb.d/02-roles.sh:ro
-    healthcheck:
-      # The roles are created last, so this passes only when the init scripts have finished.
-      test: ["CMD-SHELL", "psql -U postgres -d integrity -tAc \"select 1 from pg_roles where rolname='api_ro'\" | grep -q 1"]
-      interval: 5s
-      timeout: 5s
-      retries: 24
+      - ./db/roles.sh:/roles.sh:ro
+    entrypoint: ["sh", "/roles.sh"]
+
+  # One-shot, every start: goose applies db/migrations as the migrator role. Nothing to do when the schema is current.
+  migrate:
+    image: ghcr.io/pressly/goose:v3.30.2
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db-roles: { condition: service_completed_successfully }
+    environment:
+      GOOSE_DRIVER: postgres
+      GOOSE_DBSTRING: postgres://migrator:${MIGRATE_DB_PASSWORD:-local-dev-only}@postgres:5432/integrity?sslmode=disable
+    volumes:
+      - ./db/migrations:/migrations:ro
+    command: ["up"]
 
   ollama:
     image: ollama/ollama:0.40.21
@@ -103,7 +134,7 @@ services:
     image: docker.redpanda.com/redpandadata/connect:4.122.0
     depends_on:
       topic-init: { condition: service_completed_successfully }
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       kalshi-stub: { condition: service_healthy }
     working_dir: /connect
     volumes:
@@ -152,7 +183,7 @@ services:
     command: ["/app/worker"]
     depends_on:
       topic-init: { condition: service_completed_successfully }
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     environment:
       KAFKA_BROKERS: redpanda:9092
       DATABASE_URL: postgres://worker_ro:${WORKER_DB_PASSWORD:-local-dev-only}@postgres:5432/integrity?sslmode=disable
@@ -184,7 +215,7 @@ services:
     <<: *go
     command: ["/app/api"]
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     environment:
       DATABASE_URL: postgres://api_ro:${API_DB_PASSWORD:-local-dev-only}@postgres:5432/integrity?sslmode=disable
       LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -198,3 +229,4 @@ services:
 
 volumes:
   ollama-models:
+  postgres-data:

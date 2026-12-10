@@ -11,7 +11,7 @@ pipeline:
   # One tick at a time: two ticks in parallel would read the same cursor and fetch the same pages twice.
   threads: 1
   processors:
-    # 1. Where did we get to? The cursor row is seeded by db/schema.sql with 0, so the read
+    # 1. Where did we get to? The cursor row is seeded by db/migrations/0001_findings.sql with 0, so the read
     #    always finds a row. A failed read is therefore a real database error and fails this
     #    tick: treating it as "first run" would restart from a default and skip trades.
     - branch:
