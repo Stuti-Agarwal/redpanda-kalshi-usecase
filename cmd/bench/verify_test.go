@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,11 +16,15 @@ import (
 	"github.com/Stuti-Agarwal/redpanda-kalshi-usecase/internal/explain"
 )
 
-// alwaysYes answers yes to everything: right on the yes cases, wrong on every trap.
-type alwaysYes struct{}
+// script answers yes to everything on the first pass and what the case expects afterwards.
+type script struct{ calls, cases int }
 
-func (alwaysYes) Complete(context.Context, string, string, []byte) (string, error) {
-	return `{"answer":"yes","reason":"r"}`, nil
+func (s *script) Complete(_ context.Context, _, user string, _ []byte) (string, error) {
+	s.calls++
+	if s.calls <= s.cases || !strings.Contains(user, "51.1°F") {
+		return `{"answer":"yes","reason":"r"}`, nil
+	}
+	return `not json`, nil
 }
 
 func TestVerifyBenchCountsAgainstTheCaseFile(t *testing.T) {
@@ -32,9 +37,10 @@ func TestVerifyBenchCountsAgainstTheCaseFile(t *testing.T) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
 	}
-	var yes, traps int
+	var yes, traps, high, highYes int
 	for _, c := range file.Cases {
-		if c.Expect != "yes" && c.Expect != "no" && c.Expect != "unclear" || c.Item.Text == "" || c.Market.Title == "" || c.Move.Ticker == "" {
+		if c.Expect != "yes" && c.Expect != "no" && c.Expect != "unclear" || c.Item.Text == "" || c.Market.Title == "" || c.Move.Ticker == "" ||
+			(c.Confidence != "high" && c.Confidence != "medium") || slices.Contains(c.Acceptable, c.Expect) {
 			t.Errorf("%s: incomplete case", c.Name)
 		}
 		if c.Trap && c.Expect != "no" {
@@ -46,16 +52,44 @@ func TestVerifyBenchCountsAgainstTheCaseFile(t *testing.T) {
 		if c.Trap {
 			traps++
 		}
+		if c.Confidence == "high" {
+			high++
+			if c.Expect == "yes" {
+				highYes++
+			}
+		}
 	}
+	// Two passes. A model that says yes to everything is right on the yes cases only; on the second pass one
+	// case (the 51.1°F trap) gets an unusable reply instead, so that case flips and is one wrong yes, not two.
+	n := len(file.Cases)
 	var out strings.Builder
-	if err := runVerify(context.Background(), path, []string{"m"}, func(string) explain.LLM { return alwaysYes{} }, &out); err != nil {
+	llm := &script{cases: n}
+	if err := runVerify(context.Background(), path, 2, []string{"m"}, func(string) explain.LLM { return llm }, &out); err != nil {
 		t.Fatal(err)
 	}
-	n := len(file.Cases)
-	want := []string{"LABELS ARE DRAFT", strconv.Itoa(n) + "/" + strconv.Itoa(n), strconv.Itoa(yes) + "/" + strconv.Itoa(n), "0/" + strconv.Itoa(traps), "want no, got yes"}
+	it := strconv.Itoa
+	wrongYes := 2*(n-yes) - 1
+	want := []string{"LABELS ARE DRAFT",
+		"all " + it(n), it(2*n-1) + "/" + it(2*n), // usable
+		it(yes) + ".0/" + it(n) + " (" + it(yes) + "-" + it(yes) + ")", // agreement per run
+		it(wrongYes) + " on " + it(n-yes) + " cases",
+		"0/" + it(2*traps), "1/" + it(n),
+		"high " + it(high), it(highYes) + ".0/" + it(high),
+		"want no, got (unusable) x1, yes x1 of 2"}
 	for _, w := range want {
 		if !strings.Contains(out.String(), w) {
 			t.Errorf("missing %q in:\n%s", w, out.String())
 		}
+	}
+}
+
+func TestVerifyScoreHonoursAcceptableAnswers(t *testing.T) {
+	c := verifyCase{Expect: "yes", Acceptable: []string{"unclear"}}
+	if !c.ok("unclear") || !c.decisionOK("unclear") || !c.decisionOK("yes") || c.ok("no") {
+		t.Error("an acceptable answer must count as agreement and as the right decision")
+	}
+	strict := verifyCase{Expect: "yes"}
+	if strict.decisionOK("no") || !(verifyCase{Expect: "no"}).decisionOK("unclear") || (verifyCase{Expect: "unclear"}).decisionOK("yes") {
+		t.Error("no and unclear are one decision; yes is the other")
 	}
 }

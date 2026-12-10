@@ -35,6 +35,9 @@ func main() {
 	}
 }
 
+// benchMaxTokens is the worker's default LLM_MAX_TOKENS, so a reply cut short in production is cut short here too.
+const benchMaxTokens = 1500
+
 type caseFile struct {
 	Status string      `json:"status"` // starts with "draft" until the owner has reviewed the labels
 	Cases  []benchCase `json:"cases"`
@@ -99,12 +102,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 		base = "http://localhost:11434/v1"
 	}
 	client := func(name string) explain.LLM {
-		cfg := config.LLM{BaseURL: base, Model: name, APIKey: getenv("LLM_API_KEY"), ReasoningEffort: getenv("LLM_REASONING_EFFORT")}
+		cfg := config.LLM{BaseURL: base, Model: name, APIKey: getenv("LLM_API_KEY"), ReasoningEffort: getenv("LLM_REASONING_EFFORT"), MaxTokens: benchMaxTokens}
 		cfg.ReasoningEffort = config.Effort(cfg) // the same default the worker applies
 		return llm.New(cfg, &http.Client{Timeout: *timeout}, nil)
 	}
 	if *verify != "" {
-		return runVerify(ctx, *verify, models, client, out)
+		return runVerify(ctx, *verify, *repeats, models, client, out)
 	}
 	raw, err := os.ReadFile(*casesPath)
 	if err != nil {
