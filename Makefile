@@ -34,9 +34,10 @@ migrate-status:
 bench:
 	go run ./cmd/bench $(MODELS)
 
-# make bench-verify MODELS="model-a model-b"   the verify question only, for choosing VERIFY_MODEL
+# make bench-verify MODELS="model-a model-b" N=5   the verify question only, N runs of each case, for choosing VERIFY_MODEL
+N ?= 1
 bench-verify:
-	go run ./cmd/bench -verify eval/verify_cases.json $(MODELS)
+	go run ./cmd/bench -n $(N) -verify eval/verify_cases.json $(MODELS)
 
 # First run on a network that can reach Kalshi: three small requests through the real trade mapping, one JSON report.
 # Writes nothing. Uses KALSHI_BASE_URL and HTTP_USER_AGENT from the environment if set.

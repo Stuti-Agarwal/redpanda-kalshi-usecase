@@ -21,8 +21,9 @@ func runRoute(ctx context.Context, cases []benchCase, repeats int, models []stri
 	set := len(cases)
 	cases = slices.DeleteFunc(slices.Clone(cases), func(c benchCase) bool { return c.Expect.Route == "" })
 	fmt.Fprintf(out, "Rows: %d of the set's %d reach the route step.\n", len(cases), set)
-	if msg := tooFew(set); msg != "" {
-		fmt.Fprintln(out, msg)
+	refused := tooFew(set)
+	if refused != "" {
+		fmt.Fprintln(out, refused)
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "model\tcases\truns\troute agrees\tcases that flipped\tmodel calls\tsec/call mean\tp95")
@@ -58,7 +59,11 @@ func runRoute(ctx context.Context, cases []benchCase, repeats int, models []stri
 		if n := len(t.each); n > 0 {
 			p95 = t.each[min(n*95/100, n-1)]
 		}
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%d/%d\t%d\t%d\t%.2f\t%.2f\n", name, len(cases), repeats, agree, len(cases)*repeats, flips, t.calls, t.seconds/float64(max(t.calls, 1)), p95)
+		score := fmt.Sprintf("%d/%d", agree, len(cases)*repeats)
+		if refused != "" {
+			score = "(not scored)"
+		}
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%d\t%d\t%.2f\t%.2f\n", name, len(cases), repeats, score, flips, t.calls, t.seconds/float64(max(t.calls, 1)), p95)
 		if err := tw.Flush(); err != nil {
 			return err
 		}

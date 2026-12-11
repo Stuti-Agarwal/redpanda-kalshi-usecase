@@ -108,7 +108,7 @@ func writeScore(w io.Writer, model, status string, outs []outcome) {
 			test = append(test, o)
 		}
 	}
-	fmt.Fprintf(w, "Rows: %d (dev %d, test %d), %d runs\n", len(rows), len(rows)-len(testRows), len(testRows), len(outs))
+	fmt.Fprintf(w, "Rows: %d (dev %d, test %d), %d case runs in all\n", len(rows), len(rows)-len(testRows), len(testRows), len(outs))
 	refused := tooFew(len(rows))
 	if refused != "" {
 		fmt.Fprintln(w, refused)

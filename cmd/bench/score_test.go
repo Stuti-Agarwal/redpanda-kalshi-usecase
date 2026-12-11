@@ -33,7 +33,7 @@ func TestWriteScore(t *testing.T) {
 	// Six rows are too few for an accuracy figure: the counts are withheld, the mismatches are still listed.
 	var b bytes.Buffer
 	writeScore(&b, "m", "draft - awaiting owner review", outs)
-	if got := b.String(); !strings.Contains(got, "Rows: 6 (dev 4, test 2), 6 runs") || !strings.Contains(got, "Only 6 rows: fewer than 50, so no accuracy is reported") ||
+	if got := b.String(); !strings.Contains(got, "Rows: 6 (dev 4, test 2), 6 case runs in all") || !strings.Contains(got, "Only 6 rows: fewer than 50, so no accuracy is reported") ||
 		strings.Contains(got, "route   ") || strings.Contains(got, "test split only") || !strings.Contains(got, "Mismatches (3):") {
 		t.Errorf("a small set must not get a score:\n%s", got)
 	}
@@ -47,7 +47,7 @@ func TestWriteScore(t *testing.T) {
 	got := b.String()
 	for _, want := range []string{
 		"LABELS ARE DRAFT",
-		"Rows: 56 (dev 54, test 2), 106 runs",
+		"Rows: 56 (dev 54, test 2), 106 case runs in all",
 		"route   104/106",
 		"label   104/106 (1 of them by an acceptable alternative)",
 		"status  102/103", // scored only for the runs whose label is the expected one
