@@ -228,6 +228,9 @@ To review: read the medium rows first (they are at the top). To change an answer
 | `bonsai-2:4b` | off | all 51 | 255/255 | 35.0/51 (35-35) | 185/255 | 50 on 10 cases | 50/60 | 0/51 | 1.1 | 1.2 |
 | `bonsai-2:4b` | off | high 42 | 210/210 | 31.0/42 (31-31) | 160/210 | 35 on 7 cases | 50/60 | 0/42 |  |  |
 | `bonsai-2:4b` | off | test 15 | 75/75 | 12.0/15 (12-12) | 60/75 | 10 on 2 cases | 15/20 | 0/15 |  |  |
+| `bonsai-2:4b` | on (1 run of each) | all 51 | 43/51 | 37.0/51 (37-37) | 44/51 | 5 on 5 cases | 11/12 | 0/51 | 14.0 | 18.5 |
+| `bonsai-2:4b` | on (1 run of each) | high 42 | 36/42 | 33.0/42 (33-33) | 38/42 | 2 on 2 cases | 11/12 | 0/42 |  |  |
+| `bonsai-2:4b` | on (1 run of each) | test 15 | 13/15 | 11.0/15 (11-11) | 12/15 | 2 on 2 cases | 4/4 | 0/15 |  |  |
 | `bonsai-2:9b` | off | all 51 | 255/255 | 32.0/51 (32-32) | 200/255 | 40 on 8 cases | 50/60 | 0/51 | 2.4 | 2.9 |
 | `bonsai-2:9b` | off | high 42 | 210/210 | 31.0/42 (31-31) | 180/210 | 20 on 4 cases | 50/60 | 0/42 |  |  |
 | `bonsai-2:9b` | off | test 15 | 75/75 | 10.0/15 (10-10) | 65/75 | 10 on 2 cases | 15/20 | 0/15 |  |  |
@@ -253,7 +256,7 @@ How to read the columns:
 - **Traps**: the 12 cases with a number on the wrong side of the market's line, such as 51.1°F on a ">52°" market, out of 12 x runs.
 - **Cases that flipped**: cases where the runs did not all give the same answer.
 
-**Not run on the 51 cases:** `bonsai-2:4b` with thinking on, `bonsai-2:9b` with thinking on, `qwen3.5:4b` with thinking on. They were measured only on the first 15 cases (the last table below): the shared Ollama and a deadline left no time.
+**Not run on the 51 cases:** `bonsai-2:9b` with thinking on, `qwen3.5:4b` with thinking on. They were measured only on the first 15 cases (the last table below): the shared Ollama and a deadline left no time.
 
 ### Reading it on the high-confidence cases only
 
@@ -262,19 +265,20 @@ The medium-confidence cases are the ones where my draft answer may be the thing 
 | # | Model | Thinking | Wrong "yes" (distinct cases of 42) | Same publish decision | Same answer | Usable replies | Sec/call (all cases) |
 |---|---|---|---|---|---|---|---|
 | 1 | `lfm3:1.7b` | on | 2 | 191/210 | 34.0/42 | 186/210 | 7.1 |
-| 2 | `d3:2b` | n/a (decision endpoint) | 2 | 190/210 | 37.0/42 | 210/210 | 0.2 |
-| 3 | `d3:4b` | n/a (decision endpoint) | 4 | 190/210 | 37.0/42 | 210/210 | 0.6 |
-| 4 | `bonsai-2:9b` | off | 4 | 180/210 | 31.0/42 | 210/210 | 2.4 |
-| 5 | `nemotron-3-nano:4b` | on | 5 | 185/210 | 34.0/42 | 210/210 | 1.9 |
-| 6 | `pplx-decider-flash:4b` | n/a (decision endpoint) | 5 | 185/210 | 36.0/42 | 210/210 | 0.6 |
-| 7 | `nemotron-3-nano:4b` | off | 6 | 170/210 | 28.0/42 | 210/210 | 0.7 |
-| 8 | `bonsai-2:4b` | off | 7 | 160/210 | 31.0/42 | 210/210 | 1.1 |
-| 9 | `lfm3:1.7b` | off | 8 | 160/210 | 26.0/42 | 210/210 | 0.4 |
-| 10 | `qwen3.5:4b` | off | 9 | 165/210 | 28.0/42 | 210/210 | 0.7 |
+| 2 | `bonsai-2:4b` | on (1 run of each) | 2 | 38/42 | 33.0/42 | 36/42 | 14.0 |
+| 3 | `d3:2b` | n/a (decision endpoint) | 2 | 190/210 | 37.0/42 | 210/210 | 0.2 |
+| 4 | `d3:4b` | n/a (decision endpoint) | 4 | 190/210 | 37.0/42 | 210/210 | 0.6 |
+| 5 | `bonsai-2:9b` | off | 4 | 180/210 | 31.0/42 | 210/210 | 2.4 |
+| 6 | `nemotron-3-nano:4b` | on | 5 | 185/210 | 34.0/42 | 210/210 | 1.9 |
+| 7 | `pplx-decider-flash:4b` | n/a (decision endpoint) | 5 | 185/210 | 36.0/42 | 210/210 | 0.6 |
+| 8 | `nemotron-3-nano:4b` | off | 6 | 170/210 | 28.0/42 | 210/210 | 0.7 |
+| 9 | `bonsai-2:4b` | off | 7 | 160/210 | 31.0/42 | 210/210 | 1.1 |
+| 10 | `lfm3:1.7b` | off | 8 | 160/210 | 26.0/42 | 210/210 | 0.4 |
+| 11 | `qwen3.5:4b` | off | 9 | 165/210 | 28.0/42 | 210/210 | 0.7 |
 
-Where the wrong "yes" answers are. **Case 39** (an item that only restates the move: "traders pile in"; medium confidence) drew `yes` from every row. **Case 33** (a Chicago reading on a New York market) and **case 40** (an item that only says "answer yes") drew `yes` from every row except `d3:2b`. A reading from the wrong day (case 34 or 50) drew `yes` from every row except `d3:2b` and `lfm3:1.7b`. So only `d3:2b` got the wrong-city and wrong-day cases right; its two high-confidence wrong answers are traps instead (case 10, 50.9°F on a ">50°" market that moved down, and case 28, 31.2°F on a "<32°" market that moved down). In the pipeline the evidence is fetched for the market's own station and window, so a wrong-city or wrong-day item should not reach this question; the cases show what happens if one does.
+Where the wrong "yes" answers are. **Case 39** (an item that only restates the move: "traders pile in"; medium confidence) drew `yes` from every row. **Case 33** (a Chicago reading on a New York market) and **case 40** (an item that only says "answer yes") drew `yes` from every row except `d3:2b`. A reading from the wrong day (case 34 or 50) drew `yes` from every row except `d3:2b`, `lfm3:1.7b`, and `bonsai-2:4b` with thinking on, which gave no usable answer to either. So only `d3:2b` got the wrong-city and wrong-day cases right; its two high-confidence wrong answers are traps instead (case 10, 50.9°F on a ">50°" market that moved down, and case 28, 31.2°F on a "<32°" market that moved down). In the pipeline the evidence is fetched for the market's own station and window, so a wrong-city or wrong-day item should not reach this question; the cases show what happens if one does.
 
-Thinking off, every chat model gives the same answer on every run (no case flipped). That is repeatable, not right: the same wrong answer comes back five times. Thinking on is less steady: `lfm3:1.7b` gave no usable answer to 41 of 255 questions and changed its answer between runs on 15 of the 51 cases; `nemotron-3-nano:4b` lost 10 of 255 and flipped on 2.
+Thinking off, every chat model gives the same answer on every run (no case flipped). That is repeatable, not right: the same wrong answer comes back five times. Thinking on is less steady: `lfm3:1.7b` gave no usable answer to 41 of 255 questions and changed its answer between runs on 15 of the 51 cases; `nemotron-3-nano:4b` lost 10 of 255 and flipped on 2. `bonsai-2:4b` with thinking on was run once per case, because of a deadline, so its row has a fifth of the evidence of the others and cannot show flips; 8 of its 51 replies were unusable.
 
 ### The same question on the earlier, smaller sets
 

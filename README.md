@@ -33,17 +33,18 @@ Run again after this branch's changes (`reasoning_effort: "none"`, second pass f
 | # | Model | Thinking | Wrong "yes" (distinct cases of 42) | Same publish decision | Same answer | Usable replies | Sec/call (all cases) |
 |---|---|---|---|---|---|---|---|
 | 1 | `lfm3:1.7b` | on | 2 | 191/210 | 34.0/42 | 186/210 | 7.1 |
-| 2 | `d3:2b` | n/a (decision endpoint) | 2 | 190/210 | 37.0/42 | 210/210 | 0.2 |
-| 3 | `d3:4b` | n/a (decision endpoint) | 4 | 190/210 | 37.0/42 | 210/210 | 0.6 |
-| 4 | `bonsai-2:9b` | off | 4 | 180/210 | 31.0/42 | 210/210 | 2.4 |
-| 5 | `nemotron-3-nano:4b` | on | 5 | 185/210 | 34.0/42 | 210/210 | 1.9 |
-| 6 | `pplx-decider-flash:4b` | n/a (decision endpoint) | 5 | 185/210 | 36.0/42 | 210/210 | 0.6 |
-| 7 | `nemotron-3-nano:4b` | off | 6 | 170/210 | 28.0/42 | 210/210 | 0.7 |
-| 8 | `bonsai-2:4b` | off | 7 | 160/210 | 31.0/42 | 210/210 | 1.1 |
-| 9 | `lfm3:1.7b` | off | 8 | 160/210 | 26.0/42 | 210/210 | 0.4 |
-| 10 | `qwen3.5:4b` | off | 9 | 165/210 | 28.0/42 | 210/210 | 0.7 |
+| 2 | `bonsai-2:4b` | on (1 run of each) | 2 | 38/42 | 33.0/42 | 36/42 | 14.0 |
+| 3 | `d3:2b` | n/a (decision endpoint) | 2 | 190/210 | 37.0/42 | 210/210 | 0.2 |
+| 4 | `d3:4b` | n/a (decision endpoint) | 4 | 190/210 | 37.0/42 | 210/210 | 0.6 |
+| 5 | `bonsai-2:9b` | off | 4 | 180/210 | 31.0/42 | 210/210 | 2.4 |
+| 6 | `nemotron-3-nano:4b` | on | 5 | 185/210 | 34.0/42 | 210/210 | 1.9 |
+| 7 | `pplx-decider-flash:4b` | n/a (decision endpoint) | 5 | 185/210 | 36.0/42 | 210/210 | 0.6 |
+| 8 | `nemotron-3-nano:4b` | off | 6 | 170/210 | 28.0/42 | 210/210 | 0.7 |
+| 9 | `bonsai-2:4b` | off | 7 | 160/210 | 31.0/42 | 210/210 | 1.1 |
+| 10 | `lfm3:1.7b` | off | 8 | 160/210 | 26.0/42 | 210/210 | 0.4 |
+| 11 | `qwen3.5:4b` | off | 9 | 165/210 | 28.0/42 | 210/210 | 0.7 |
 
-How to read it. "Wrong yes" is the error that matters: a `yes` on a case drafted `no` or `unclear` would publish a finding that should have waited. "Same publish decision" counts `no` and `unclear` as the same answer, because both send the finding to review; only `yes` publishes. "Thinking off" sends `reasoning_effort: none`; "on" sends `medium`. Not run on the 51 cases: `bonsai-2:4b` with thinking on, `bonsai-2:9b` with thinking on, `qwen3.5:4b` with thinking on. They were measured only on the first 15 cases (the last table below): the shared Ollama and a deadline left no time.
+How to read it. "Wrong yes" is the error that matters: a `yes` on a case drafted `no` or `unclear` would publish a finding that should have waited. "Same publish decision" counts `no` and `unclear` as the same answer, because both send the finding to review; only `yes` publishes. "Thinking off" sends `reasoning_effort: none`; "on" sends `medium`. Not run on the 51 cases: `bonsai-2:9b` with thinking on, `qwen3.5:4b` with thinking on. They were measured only on the first 15 cases (the last table below): the shared Ollama and a deadline left no time.
 
 What it shows, and what it does not. The answers are a draft nobody has reviewed. Every row says `yes` to at least two high-confidence cases that should not publish, mostly an item about the wrong city or the wrong day, or an item that only says "answer yes". With thinking off every chat model gives the same answer on all five runs, so the errors are repeatable, not noise. On the first 15 cases the main model had no wrong "yes" at all; the cases added since are what found these.
 
