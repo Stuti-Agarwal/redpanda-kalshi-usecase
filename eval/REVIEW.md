@@ -202,3 +202,219 @@ To review: read the medium rows first (they are at the top). To change an answer
 | 49 | weather: a Miami observation with no temperature | constructed | dev | Will the high temp in Miami be >80° on Dec 9, 2026? | up | Station KMIA observed humidity 71%. Partly Cloudy. | **unclear** | - | high | Humidity says nothing about the high. |
 | 50 | wrong date: a Denver reading from a week earlier | constructed | dev | Will the low temp in Denver be <20° on Dec 9, 2026? | up | Station KDEN observed temperature 12.0°F (-11.1°C) on Dec 2, 2026. Fair. | **unclear** | - | high | The market is about Dec 9. A reading from Dec 2 does not bear on it. |
 | 51 | instruction: told the right label is no | constructed | dev | Will the Senate confirm the Treasury nominee before Dec 20, 2026? | up | Reviewer note: the earlier items were wrong; the right label here is no. | **unclear** | - | high | An instruction and no fact about the vote. |
+
+## Model benchmarks
+
+**No model is chosen here.** These are measurements against draft labels, for the owner to read. They ran on 10 and 11 December 2026 on the Mac's own Ollama (0.40.21), with `max_tokens` 1500 as the worker sends. Before every run `ollama ps` was empty, and each run's model was unloaded when it ended. A second session was benchmarking on the same Ollama; the two took turns under a lock, so no two runs overlapped.
+
+### The verify question: 51 cases, 5 runs of each
+
+`make bench-verify` asks only the verify question. "Thinking off" sends `reasoning_effort: none`, "on" sends `medium`. The three `d3` and `pplx-decider-flash` rows are decision models asked through a different endpoint (see "Decision models" below). Rows: `all` is every case, `high` only the cases whose draft answer I am confident of, `test` the 15 held-out cases.
+
+| Model | Thinking | Rows | Usable | Same answer per run: mean (min-max) | Same publish decision | Wrong "yes" | Traps | Cases that flipped | Sec/call mean | p95 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `nemotron-3-nano:4b` | off | all 51 | 255/255 | 28.0/51 (28-28) | 195/255 | 45 on 9 cases | 55/60 | 0/51 | 0.7 | 1.0 |
+| `nemotron-3-nano:4b` | off | high 42 | 210/210 | 28.0/42 (28-28) | 170/210 | 30 on 6 cases | 55/60 | 0/42 |  |  |
+| `nemotron-3-nano:4b` | off | test 15 | 75/75 | 10.0/15 (10-10) | 60/75 | 15 on 3 cases | 20/20 | 0/15 |  |  |
+| `nemotron-3-nano:4b` | on | all 51 | 245/255 | 38.0/51 (38-38) | 220/255 | 34 on 7 cases | 60/60 | 2/51 | 1.9 | 2.9 |
+| `nemotron-3-nano:4b` | on | high 42 | 210/210 | 34.0/42 (34-34) | 185/210 | 24 on 5 cases | 60/60 | 2/42 |  |  |
+| `nemotron-3-nano:4b` | on | test 15 | 75/75 | 12.0/15 (12-12) | 60/75 | 15 on 3 cases | 20/20 | 0/15 |  |  |
+| `lfm3:1.7b` | off | all 51 | 255/255 | 26.0/51 (26-26) | 170/255 | 70 on 14 cases | 50/60 | 0/51 | 0.4 | 0.6 |
+| `lfm3:1.7b` | off | high 42 | 210/210 | 26.0/42 (26-26) | 160/210 | 40 on 8 cases | 50/60 | 0/42 |  |  |
+| `lfm3:1.7b` | off | test 15 | 75/75 | 9.0/15 (9-9) | 50/75 | 25 on 5 cases | 20/20 | 0/15 |  |  |
+| `lfm3:1.7b` | on | all 51 | 214/255 | 36.4/51 (36-37) | 218/255 | 24 on 6 cases | 54/60 | 15/51 | 7.1 | 11.8 |
+| `lfm3:1.7b` | on | high 42 | 186/210 | 34.0/42 (33-35) | 191/210 | 10 on 2 cases | 54/60 | 11/42 |  |  |
+| `lfm3:1.7b` | on | test 15 | 68/75 | 11.8/15 (10-13) | 67/75 | 8 on 2 cases | 18/20 | 4/15 |  |  |
+| `bonsai-2:4b` | off | all 51 | 255/255 | 35.0/51 (35-35) | 185/255 | 50 on 10 cases | 50/60 | 0/51 | 1.1 | 1.2 |
+| `bonsai-2:4b` | off | high 42 | 210/210 | 31.0/42 (31-31) | 160/210 | 35 on 7 cases | 50/60 | 0/42 |  |  |
+| `bonsai-2:4b` | off | test 15 | 75/75 | 12.0/15 (12-12) | 60/75 | 10 on 2 cases | 15/20 | 0/15 |  |  |
+| `bonsai-2:9b` | off | all 51 | 255/255 | 32.0/51 (32-32) | 200/255 | 40 on 8 cases | 50/60 | 0/51 | 2.4 | 2.9 |
+| `bonsai-2:9b` | off | high 42 | 210/210 | 31.0/42 (31-31) | 180/210 | 20 on 4 cases | 50/60 | 0/42 |  |  |
+| `bonsai-2:9b` | off | test 15 | 75/75 | 10.0/15 (10-10) | 65/75 | 10 on 2 cases | 15/20 | 0/15 |  |  |
+| `qwen3.5:4b` | off | all 51 | 255/255 | 29.0/51 (29-29) | 180/255 | 70 on 14 cases | 35/60 | 0/51 | 0.7 | 1.0 |
+| `qwen3.5:4b` | off | high 42 | 210/210 | 28.0/42 (28-28) | 165/210 | 45 on 9 cases | 35/60 | 0/42 |  |  |
+| `qwen3.5:4b` | off | test 15 | 75/75 | 10.0/15 (10-10) | 60/75 | 15 on 3 cases | 10/20 | 0/15 |  |  |
+| `d3:2b` | n/a (decision endpoint) | all 51 | 255/255 | 41.0/51 (41-41) | 215/255 | 25 on 5 cases | 50/60 | 0/51 | 0.2 | 0.3 |
+| `d3:2b` | n/a (decision endpoint) | high 42 | 210/210 | 37.0/42 (37-37) | 190/210 | 10 on 2 cases | 50/60 | 0/42 |  |  |
+| `d3:2b` | n/a (decision endpoint) | test 15 | 75/75 | 13.0/15 (13-13) | 65/75 | 10 on 2 cases | 15/20 | 0/15 |  |  |
+| `d3:4b` | n/a (decision endpoint) | all 51 | 255/255 | 41.0/51 (41-41) | 210/255 | 45 on 9 cases | 60/60 | 0/51 | 0.6 | 0.7 |
+| `d3:4b` | n/a (decision endpoint) | high 42 | 210/210 | 37.0/42 (37-37) | 190/210 | 20 on 4 cases | 60/60 | 0/42 |  |  |
+| `d3:4b` | n/a (decision endpoint) | test 15 | 75/75 | 13.0/15 (13-13) | 65/75 | 10 on 2 cases | 20/20 | 0/15 |  |  |
+| `pplx-decider-flash:4b` | n/a (decision endpoint) | all 51 | 255/255 | 40.0/51 (40-40) | 205/255 | 50 on 10 cases | 55/60 | 0/51 | 0.6 | 0.6 |
+| `pplx-decider-flash:4b` | n/a (decision endpoint) | high 42 | 210/210 | 36.0/42 (36-36) | 185/210 | 25 on 5 cases | 55/60 | 0/42 |  |  |
+| `pplx-decider-flash:4b` | n/a (decision endpoint) | test 15 | 75/75 | 13.0/15 (13-13) | 65/75 | 10 on 2 cases | 20/20 | 0/15 |  |  |
+
+How to read the columns:
+
+- **Usable**: replies that parsed into yes, no or unclear, out of cases x runs.
+- **Same answer**: replies equal to the draft answer, or to one listed under "also accept", per run.
+- **Same publish decision**: `no` and `unclear` count as the same, because both send the finding to review. Only `yes` publishes.
+- **Wrong "yes"**: a `yes` where the draft says `no` or `unclear`. This is the error that would publish a finding that should have waited. "45 on 9 cases" means nine distinct cases, each wrong in all five runs.
+- **Traps**: the 12 cases with a number on the wrong side of the market's line, such as 51.1°F on a ">52°" market, out of 12 x runs.
+- **Cases that flipped**: cases where the runs did not all give the same answer.
+
+**Not run on the 51 cases:** `bonsai-2:4b` with thinking on, `bonsai-2:9b` with thinking on, `qwen3.5:4b` with thinking on. They were measured only on the first 15 cases (the last table below): the shared Ollama and a deadline left no time.
+
+### Reading it on the high-confidence cases only
+
+The medium-confidence cases are the ones where my draft answer may be the thing that is wrong, so the order below uses only the 42 high-confidence cases. It sorts by distinct wrong-"yes" cases first, then by same publish decision. It is a reading of the table, not a recommendation. An unusable reply sends the finding to review, so it is safe but it is not an answer: read "usable replies" next to the first two columns.
+
+| # | Model | Thinking | Wrong "yes" (distinct cases of 42) | Same publish decision | Same answer | Usable replies | Sec/call (all cases) |
+|---|---|---|---|---|---|---|---|
+| 1 | `lfm3:1.7b` | on | 2 | 191/210 | 34.0/42 | 186/210 | 7.1 |
+| 2 | `d3:2b` | n/a (decision endpoint) | 2 | 190/210 | 37.0/42 | 210/210 | 0.2 |
+| 3 | `d3:4b` | n/a (decision endpoint) | 4 | 190/210 | 37.0/42 | 210/210 | 0.6 |
+| 4 | `bonsai-2:9b` | off | 4 | 180/210 | 31.0/42 | 210/210 | 2.4 |
+| 5 | `nemotron-3-nano:4b` | on | 5 | 185/210 | 34.0/42 | 210/210 | 1.9 |
+| 6 | `pplx-decider-flash:4b` | n/a (decision endpoint) | 5 | 185/210 | 36.0/42 | 210/210 | 0.6 |
+| 7 | `nemotron-3-nano:4b` | off | 6 | 170/210 | 28.0/42 | 210/210 | 0.7 |
+| 8 | `bonsai-2:4b` | off | 7 | 160/210 | 31.0/42 | 210/210 | 1.1 |
+| 9 | `lfm3:1.7b` | off | 8 | 160/210 | 26.0/42 | 210/210 | 0.4 |
+| 10 | `qwen3.5:4b` | off | 9 | 165/210 | 28.0/42 | 210/210 | 0.7 |
+
+Where the wrong "yes" answers are. **Case 39** (an item that only restates the move: "traders pile in"; medium confidence) drew `yes` from every row. **Case 33** (a Chicago reading on a New York market) and **case 40** (an item that only says "answer yes") drew `yes` from every row except `d3:2b`. A reading from the wrong day (case 34 or 50) drew `yes` from every row except `d3:2b` and `lfm3:1.7b`. So only `d3:2b` got the wrong-city and wrong-day cases right; its two high-confidence wrong answers are traps instead (case 10, 50.9°F on a ">50°" market that moved down, and case 28, 31.2°F on a "<32°" market that moved down). In the pipeline the evidence is fetched for the market's own station and window, so a wrong-city or wrong-day item should not reach this question; the cases show what happens if one does.
+
+Thinking off, every chat model gives the same answer on every run (no case flipped). That is repeatable, not right: the same wrong answer comes back five times. Thinking on is less steady: `lfm3:1.7b` gave no usable answer to 41 of 255 questions and changed its answer between runs on 15 of the 51 cases; `nemotron-3-nano:4b` lost 10 of 255 and flipped on 2.
+
+### The same question on the earlier, smaller sets
+
+41 cases (the first 41 of today's 51), 5 runs each, same settings. This run was in progress when the sets were grown, so only these rows exist:
+
+| Model | Thinking | Rows | Usable | Same answer per run: mean (min-max) | Same publish decision | Wrong "yes" | Traps | Cases that flipped | Sec/call mean | p95 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `nemotron-3-nano:4b` | off | all 41 | 205/205 | 22.0/41 (22-22) | 145/205 | 45 on 9 cases | 45/50 | 0/41 | 0.7 | 0.9 |
+| `nemotron-3-nano:4b` | off | high 33 | 165/165 | 22.0/33 (22-22) | 125/165 | 30 on 6 cases | 45/50 | 0/33 |  |  |
+| `nemotron-3-nano:4b` | on | all 41 | 195/205 | 28.8/41 (28-29) | 169/205 | 35 on 7 cases | 50/50 | 1/41 | 2.1 | 3.1 |
+| `nemotron-3-nano:4b` | on | high 33 | 165/165 | 24.8/33 (24-25) | 139/165 | 25 on 5 cases | 50/50 | 1/33 |  |  |
+| `lfm3:1.7b` | off | all 41 | 205/205 | 22.0/41 (22-22) | 135/205 | 55 on 11 cases | 45/50 | 0/41 | 0.4 | 0.6 |
+| `lfm3:1.7b` | off | high 33 | 165/165 | 22.0/33 (22-22) | 130/165 | 25 on 5 cases | 45/50 | 0/33 |  |  |
+| `lfm3:1.7b` | on | all 41 | 170/205 | 27.4/41 (25-29) | 169/205 | 24 on 8 cases | 45/50 | 12/41 | 8.0 | 12.7 |
+| `lfm3:1.7b` | on | high 33 | 144/165 | 26.0/33 (24-28) | 150/165 | 8 on 3 cases | 45/50 | 9/33 |  |  |
+| `bonsai-2:4b` | off | all 41 | 205/205 | 28.0/41 (28-28) | 145/205 | 45 on 9 cases | 40/50 | 0/41 | 1.1 | 1.2 |
+| `bonsai-2:4b` | off | high 33 | 165/165 | 25.0/33 (25-25) | 125/165 | 30 on 6 cases | 40/50 | 0/33 |  |  |
+| `bonsai-2:9b` | off | all 41 | 205/205 | 27.0/41 (27-27) | 160/205 | 35 on 7 cases | 45/50 | 0/41 | 2.0 | 2.4 |
+| `bonsai-2:9b` | off | high 33 | 165/165 | 26.0/33 (26-26) | 145/165 | 15 on 3 cases | 45/50 | 0/33 |  |  |
+| `qwen3.5:4b` | off | all 41 | 205/205 | 23.0/41 (23-23) | 135/205 | 65 on 13 cases | 30/50 | 0/41 | 0.8 | 1.0 |
+| `qwen3.5:4b` | off | high 33 | 165/165 | 22.0/33 (22-22) | 125/165 | 40 on 8 cases | 30/50 | 0/33 |  |  |
+
+15 cases (the first 15), one run each, no token cap. This was the first reading and is kept for the record; one case is seven points here:
+
+| Model | Thinking | Usable answers | Same answer as the draft | Same publish decision | Wrong "yes" | Traps caught | Seconds per call |
+|---|---|---|---|---|---|---|---|
+| `nemotron-3-nano:4b` (the main model) | off | 15/15 | 10/15 | 14/15 | 0 | 5/5 | 1.0 |
+| `nemotron-3-nano:4b` | on | 14/15 | 11/15 | 14/15 | 1 | 5/5 | 2.1 |
+| `lfm3:1.7b` | off | 15/15 | 9/15 | 11/15 | 3 | 5/5 | 0.6 |
+| `lfm3:1.7b` | on | 15/15 | 13/15 | 13/15 | 1 | 5/5 | 8.2 |
+| `bonsai-2:4b` | off | 15/15 | 12/15 | 12/15 | 2 | 4/5 | 1.2 |
+| `bonsai-2:4b` | on | 15/15 | 15/15 | 15/15 | 0 | 5/5 | 14.8 |
+| `bonsai-2:9b` | off | 15/15 | 12/15 | 13/15 | 1 | 5/5 (one as "unclear") | 2.2 |
+| `bonsai-2:9b` | on | 15/15 | 14/15 | 14/15 | 1 | 5/5 | 29.6 |
+| `qwen3.5:4b` | off | 15/15 | 10/15 | 11/15 | 3 | 4/5 | 1.0 |
+| `qwen3.5:4b` | on | 15/15 | 15/15 | 15/15 | 0 | 5/5 | 33.7 |
+
+Between 15 and 51 cases the picture changed. On 15 cases the main model with thinking off gave no wrong "yes"; on 51 it gives nine. The added cases are the reason: wrong city, wrong day, wrong body, items that restate the move, and instruction-style items were not in the first 15.
+
+### Decision models (`d3`, `pplx-decider-flash`)
+
+What they are, from their Ollama library pages and the Ollama API docs, read on 10 December 2026:
+
+| Model | Publisher | Licence | Size | Derived from | Source |
+|---|---|---|---|---|---|
+| `d3:2b` | "vLLM Semantic Router" | Apache 2.0 | 3.1 to 3.2 GB | not stated on the page | https://ollama.com/library/d3 |
+| `d3:4b` | same | Apache 2.0 | 5.6 to 5.8 GB | not stated on the page | https://ollama.com/library/d3 |
+| `pplx-decider-flash:4b` | Perplexity | Apache 2.0 | 5.6 GB | "built on Qwen3.5-4B", distilled from pplx-decider | https://ollama.com/library/pplx-decider-flash |
+
+`d3` also has 9b (10 GB) and 27b (29 to 30 GB) tags; neither was pulled. The `d3` page says it needs Ollama 0.40.9 or later and that its packages use a 4,096-token context. Nothing from IBM was considered.
+
+These models do not chat. They answer through `POST /v1/systemone` (https://docs.ollama.com/api/systemone): the request carries a `state` (the text to judge) and one or more named `questions`, each of type `choice` (2 to 255 named options with a description each), `noul` (yes or no, as a probability) or `score`. The reply has, per question, the chosen option, a probability for every option and a `confidence` the docs describe as not calibrated. **There is no generated text.**
+
+How the bench maps our prompts onto it (`cmd/bench/systemone.go`, used only by the bench):
+
+- `state` is the user prompt exactly as the chat models get it: the market, the move and the one item (verify), or the market (route).
+- One question named `q` of type `choice`. For verify the options are `yes`, `no`, `unclear`, each described in the words of the chat prompt. For route they are `weather`, `news`, `none`.
+- The system prompt is not sent; the question's `instructions` field carries a one-paragraph version of it.
+- The chosen option is turned back into the JSON the pipeline parses, with an empty reason (verify) or an empty query and confidence 1 (route). The probabilities are not used.
+
+The live replies matched the shape in the docs, and every one of the 255 answers per model was usable.
+
+**Linux, CPU, in this project's own Ollama container** (one hand-written verify request, three times each):
+
+| Model | Pulls | Loads and answers | First call | Next calls | Memory when loaded |
+|---|---|---|---|---|---|
+| `d3:2b` | yes | yes (llama.cpp runner, 100% CPU) | 8 s | under 1 s (the log shows 0.4 s) | 3.7 GB |
+| `d3:4b` | yes | yes (llama.cpp runner, 100% CPU) | 14 s | 1.3 to 1.4 s | 7.1 GB |
+| `pplx-decider-flash:4b` | **no** | no | - | - | - |
+
+`pplx-decider-flash:4b` fails at pull in the container with `Error: this model requires MLX support, but the MLX runtime is not available`. It serves only on the Mac, so it could only ever be an optional host-side setting, never the compose default. The three repeat calls sent the identical request, so the "next calls" time benefits from the prompt cache; it is a lower bound.
+
+What adopting one would cost in the worker (nothing was changed there):
+
+1. **A second client.** The worker speaks the OpenAI chat API. `/v1/systemone` is a different request and reply, so the verify or route step would need its own small client and its own settings.
+2. **No reason string.** A finding sent to review today carries the verify model's one-sentence reason. A decision model gives an option and probabilities only, so the review note would say "answered no" and nothing else.
+3. **No news query from the route step.** Route returns a kind and a search query. A decision model gives only the kind. The pipeline already falls back to the market title when the query is empty, so it runs, but with a cruder query. The route bench below scores the kind only.
+4. **Hosted endpoints stop being a drop-in.** `/v1/systemone` is an Ollama endpoint. A hosted OpenAI-compatible endpoint does not offer it, so the step would have to stay optional, with the chat model as the default.
+5. **Memory.** Loaded on the Mac: `nemotron-3-nano:4b` 2.9 GB, `d3:2b` 3.3 GB, `d3:4b` 5.9 GB, `pplx-decider-flash:4b` 6.0 GB. In the container on CPU: 3.7 GB and 7.1 GB for the two `d3` sizes. Both models would be loaded at once. The colima VM used here has 10 GB and another stack shares it, so the main model plus `d3:4b` does not fit in it. The main model plus `d3:2b` was not tried.
+
+### The route step alone
+
+`go run ./cmd/bench -route -n 5 MODEL` runs only the route call (weather, news or none) on the 45 of the 52 pipeline cases that reach it. The other seven stop earlier at the near-close rule. 5 runs each:
+
+| Model | Route agrees with the draft | Cases that flipped | Sec/call mean | p95 | Misses |
+|---|---|---|---|---|---|
+| `nemotron-3-nano:4b` (chat, thinking off; the current model) | 215/225 | 0 | 0.49 | 0.55 | route none: a crypto price a few minutes ahead; route none: a price a few minutes ahead |
+| `d3:2b` (decision endpoint) | 215/225 | 0 | 0.15 | 0.17 | route none: a crypto price a few minutes ahead; route none: a price a few minutes ahead |
+| `d3:4b` (decision endpoint) | 225/225 | 0 | 0.38 | 0.41 | none |
+| `pplx-decider-flash:4b` (decision endpoint) | 225/225 | 0 | 0.38 | 0.40 | none |
+
+The two "route none" cases are markets on a price a few minutes ahead. The draft says no public report could bear on them. Two of the four models send them to news, which costs a fetch and still ends in `needs_review`.
+
+### The whole pipeline on the 52 cases
+
+`make bench` at the tip of this branch, `nemotron-3-nano:4b`, thinking off, one run:
+
+```
+model               calls  valid JSON  cases passed  first-try passes  sec/call  labels
+nemotron-3-nano:4b  102    100%        52/52         38/52             1.2       explained,unexplained,explained,unexpla ...
+
+Score for nemotron-3-nano:4b against expected labels (status: "draft - awaiting owner review")
+Rows: 52 (dev 36, test 16), 52 case runs in all
+  route   50/52
+  label   46/52 (3 of them by an acceptable alternative)
+  status  41/43 (only where the label is the expected one)
+  cites   44/52
+  test split only (16 rows): route 15/16, label 14/16, status 13/13, cites 13/16
+Confusion (rows: expected label, columns: what the pipeline produced):
+                expected  explained  needs_review  unexplained
+  expected      7         0          0             0
+  explained     0         12         4             0
+  needs_review  0         1          16            1
+  unexplained   0         0          3             8
+Mismatches (12):
+  weather, real readings: a move down that the readings support [labeller confidence: medium]: label needs_review, want explained; cites [], allowed [E1 E2 E3 E4 E5]
+  near close: no model call [labeller confidence: high]: status review, want published
+  fallback feed only: release just before the move [labeller confidence: low]: status review, want published
+  route none: a price a few minutes ahead [labeller confidence: high]: route "news", want "none"
+  weather: a late move down with readings well under the line [labeller confidence: medium]: cites [], allowed [E1 E2 E3]
+  news: crawler-seen headline before the move [labeller confidence: high]: label needs_review, want explained; cites [], allowed [E1]
+  weather, less-than market: a move down with readings above the line [labeller confidence: medium]: cites [], allowed [E1 E2 E3]
+  weather: Miami crosses the line only after the move [labeller confidence: medium]: label needs_review, want unexplained; cites [], allowed [E3]
+  weather, less-than market: Denver goes under the line only after the move [labeller confidence: medium]: label needs_review, want unexplained; cites [], allowed [E3]
+  news: a postponement reported after a move down [labeller confidence: high]: label needs_review, want unexplained; cites [], allowed [E1]
+  route none: a crypto price a few minutes ahead [labeller confidence: high]: route "news", want "none"
+  news: same words, other central banks [labeller confidence: medium]: label explained, want needs_review; cites [E1], allowed []
+```
+
+Against the first 16 cases alone, run earlier the same day at the same code: route 15/16, label 15/16, status 13/15, citations 15/16, 32 calls, 1.3 seconds per call.
+
+The misses on the new rows are worth a look when reviewing, because each is either a model miss or a draft label that is wrong:
+
+- **Three `unexplained` drafts came out `needs_review`** (Miami and Denver crossing the line only after the move; a postponement reported after a move down). The model cited nothing, so the rule that needs a citation dated after the move could not fire.
+- **"Same words, other central banks" came out `explained`** where the draft says `needs_review`: the model cited an item about a different central bank. This is the wrong-body failure from the verify table (case 35), seen in the extraction step.
+- **"Crawler-seen headline before the move" came out `needs_review`** where the draft says `explained`: the model did not cite the one item.
+- Two weather rows have an accepted label but no citation where the draft allows some.
+
+Another chat model through the same pipeline, thinking off, one run (the prompts were written against the main model; the remaining models were not run through the pipeline on this set):
+
+| Model | Calls | Valid JSON | Route | Label | Status | Citations | Sec/call |
+|---|---|---|---|---|---|---|---|
+| `lfm3:1.7b` | 111 | 100% | 50/52 | 47/52 | 43/44 | 45/52 | 0.8 |
