@@ -1,4 +1,4 @@
-// Checks the draft labels in eval/cases.json against the pipeline's own rules, with a scripted "ideal" model standing in for a real one.
+// Checks the labels in eval/cases.json and eval/cases.fable.json against the pipeline's own rules, with a scripted "ideal" model standing in for a real one.
 // The ideal model routes as the case expects, cites exactly the evidence the case allows, and answers yes to the verify question.
 // Fails if a row's expected label or status is not what the rules give for those citations. No model, no network.
 
@@ -39,8 +39,21 @@ func (m ideal) Complete(_ context.Context, _, user string, schema []byte) (strin
 	return string(b), err
 }
 
+// Both label sets are held to the rules: the draft, and the model-made second set (eval/FABLE_REVIEW.md).
 func TestDraftLabelsFollowTheRulesGivenAnIdealModel(t *testing.T) {
-	raw, err := os.ReadFile("../../eval/cases.json")
+	// Rows whose frozen draft no longer matches the rules. They are listed in eval/REVIEW.md for the owner, not edited.
+	t.Run("draft", func(t *testing.T) {
+		labelsFollowTheRules(t, "../../eval/cases.json", map[int]string{7: "near close with 4,210 contracts: now review, drafted published before that rule existed"})
+	})
+	// Not stale: the scripted model answers yes to every verify question, and this row expects a real one to answer unclear.
+	t.Run("fable", func(t *testing.T) {
+		labelsFollowTheRules(t, "../../eval/cases.fable.json", map[int]string{14: "the deciding item is a bare title, so the row expects review; an always-yes verifier publishes it"})
+	})
+}
+
+// stale lists the rows where the rules, given the ideal model, are known not to give the file's label and status.
+func labelsFollowTheRules(t *testing.T, path string, stale map[int]string) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +61,6 @@ func TestDraftLabelsFollowTheRulesGivenAnIdealModel(t *testing.T) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		t.Fatal(err)
 	}
-	// Rows whose frozen draft no longer matches the rules. They are listed in eval/REVIEW.md for the owner, not edited.
-	stale := map[int]string{7: "near close with 4,210 contracts: now review, drafted published before that rule existed"}
 	for i, c := range f.Cases {
 		o := benchOptions
 		o.Now = func() time.Time { return c.Move.WindowEnd.Add(2 * time.Hour) }

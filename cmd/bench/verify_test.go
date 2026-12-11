@@ -1,4 +1,4 @@
-// Tests the verify benchmark's counting with a scripted model, and that eval/verify_cases.json loads with a known answer on every case.
+// Tests the verify benchmark's counting with a scripted model, and that eval/verify_cases.json and eval/verify_cases.fable.json load with a known answer on every case.
 // Fails if agreement, trap or unusable counts drift, or a case is added without a valid expected answer.
 // No model, no network.
 
@@ -28,7 +28,12 @@ func (s *script) Complete(_ context.Context, _, user string, _ []byte) (string, 
 }
 
 func TestVerifyBenchCountsAgainstTheCaseFile(t *testing.T) {
-	const path = "../../eval/verify_cases.json"
+	for _, path := range []string{"../../eval/verify_cases.json", "../../eval/verify_cases.fable.json"} {
+		t.Run(path, func(t *testing.T) { verifyBenchCounts(t, path) })
+	}
+}
+
+func verifyBenchCounts(t *testing.T, path string) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

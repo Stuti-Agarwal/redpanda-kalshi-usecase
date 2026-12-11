@@ -166,7 +166,7 @@ Repository layout:
 | `connect/` | `resources.yaml` (cursor cache, rate limit), `streams/` (ingest, sink, recheck), `mappings/` (trade filter and projection), `tests/` (unit tests for that mapping), `live_check.yaml` (the first-live-run smoke check) |
 | `db/` | Schema and the init script that creates three least-privilege roles |
 | `seed/` | Weather-station table (see `seed/README.md`) |
-| `eval/` | `cases.json`: 52 labelled cases for `make bench` (16 held out as a test split). `verify_cases.json`: 51 cases for the verify question alone (15 held out). `REVIEW.md`: the review sheet. **The labels are a draft until the owner has reviewed them** |
+| `eval/` | `cases.json`: 52 labelled cases for `make bench` (16 held out as a test split). `verify_cases.json`: 51 cases for the verify question alone (15 held out). `REVIEW.md`: the review sheet. `cases.fable.json`, `verify_cases.fable.json`: a second set of labels for the same rows, made by a model (Claude Fable) and not reviewed by a person; `FABLE_REVIEW.md` lists where the two sets differ. **The labels are a draft until the owner has reviewed them** |
 | `docs/TRADEOFFS.md` | Each tradeoff taken: the choice, the alternative, and when the alternative wins |
 
 ## What happens when something fails

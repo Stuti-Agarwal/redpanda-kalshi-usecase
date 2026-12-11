@@ -1,6 +1,6 @@
 // Scorer tests: per-field counts, acceptable alternatives, the citation rule, the confusion table and the draft warning.
 // Fails if a wrong label, a wrong citation or the draft notice goes unreported.
-// Also checks that every case in eval/cases.json is well formed.
+// Also checks that every case in eval/cases.json and eval/cases.fable.json is well formed, and that the two files differ in labels only.
 
 package main
 
@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -78,7 +79,13 @@ func TestWriteScore(t *testing.T) {
 }
 
 func TestCaseFileIsWellFormed(t *testing.T) {
-	raw, err := os.ReadFile("../../eval/cases.json")
+	for _, path := range []string{"../../eval/cases.json", "../../eval/cases.fable.json"} {
+		t.Run(path, func(t *testing.T) { caseFileIsWellFormed(t, path) })
+	}
+}
+
+func caseFileIsWellFormed(t *testing.T, path string) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,6 +138,43 @@ func TestCaseFileIsWellFormed(t *testing.T) {
 			var n int
 			if _, err := fmt.Sscanf(id, "E%d", &n); err != nil || n < 1 || n > len(c.Items) {
 				t.Errorf("%s: cites %s, but the case has %d items", c.Name, id, len(c.Items))
+			}
+		}
+	}
+}
+
+// The second label set must stay comparable with the first: same rows, inputs and test split, different labels only.
+func TestFableFilesShareTheDraftInputs(t *testing.T) {
+	strip := map[string][]string{"cases": {"expect"}, "verify_cases": {"expect", "acceptable", "label_confidence", "why"}}
+	for name, labels := range strip {
+		load := func(path string) (test any, cases []any) {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var f struct {
+				Test  any
+				Cases []map[string]any
+			}
+			if err := json.Unmarshal(raw, &f); err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+			for _, c := range f.Cases {
+				for _, k := range labels {
+					delete(c, k)
+				}
+				cases = append(cases, c)
+			}
+			return f.Test, cases
+		}
+		dt, dc := load("../../eval/" + name + ".json")
+		ft, fc := load("../../eval/" + name + ".fable.json")
+		if !reflect.DeepEqual(dt, ft) || len(dc) != len(fc) {
+			t.Fatalf("%s: test split or row count differs between the two label files", name)
+		}
+		for i := range dc {
+			if !reflect.DeepEqual(dc[i], fc[i]) {
+				t.Errorf("%s row %d: inputs differ between the two label files", name, i+1)
 			}
 		}
 	}
