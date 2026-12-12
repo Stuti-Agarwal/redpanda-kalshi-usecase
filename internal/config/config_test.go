@@ -95,6 +95,10 @@ func TestVerifyOverridesAndRedaction(t *testing.T) {
 	if strings.Contains(fmt.Sprintf("%+v", a.Redacted()), "hunter2") {
 		t.Error("API config leaks the password")
 	}
+	a, _ = LoadAPI(getenv(map[string]string{"DATABASE_URL": "host=db user=api_ro password=hunter2 dbname=x"}))
+	if strings.Contains(fmt.Sprintf("%+v", a.Redacted()), "hunter2") {
+		t.Error("a key=value DSN leaks the password")
+	}
 }
 
 func TestDetector(t *testing.T) {

@@ -269,9 +269,10 @@ func (w Worker) Redacted() Worker {
 
 func (a API) Redacted() API { a.DatabaseURL = redactURL(a.DatabaseURL); return a }
 
+// A key=value DSN ("host=db password=x"), which pgx also accepts, parses as a bare path, so only a URL with a scheme is shown.
 func redactURL(s string) string {
 	u, err := url.Parse(s)
-	if err != nil {
+	if err != nil || u.Scheme == "" {
 		return "***"
 	}
 	return u.Redacted()
