@@ -126,7 +126,8 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 	}
 	// Evidence is best-effort: a failed source lowers confidence and blocks "unexplained", it does not fail the move.
 	// So does a list we had to cut on the side before the move: "nothing before" cannot be said of items we never read.
-	items, cut := prepare(items, mv.WindowStart.Add(tolerance(kind)))
+	tol := tolerance(kind)
+	items, cut := prepare(items, mv.WindowStart.Add(tol))
 	f.EvidenceComplete = ferr == nil && !cut
 	if len(items) == 0 {
 		f.Explanation = "No public evidence was found for this market around the move."
@@ -149,7 +150,6 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 	}
 
 	// Step 3: decide by rule, on our timestamps.
-	tol := tolerance(kind)
 	dec := Decide(mv, ext.Supporting, f.EvidenceComplete, tol)
 	f.Label, f.Evidence = dec.Label, ext.Supporting
 	if f.Evidence == nil {
