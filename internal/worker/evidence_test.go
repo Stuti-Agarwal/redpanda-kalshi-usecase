@@ -32,3 +32,13 @@ func TestFailedFetchIsLoggedAndPassedOn(t *testing.T) {
 		t.Fatalf("log = %q; want a warning with the ticker and the error", log)
 	}
 }
+
+func TestCancelledFetchIsNotLogged(t *testing.T) {
+	var buf bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // shutdown, not a source failure
+	LogEvidence(failingEvidence{}, slog.New(slog.NewTextHandler(&buf, nil))).Fetch(ctx, market.News, market.Market{}, "fed", time.Time{}, time.Time{})
+	if buf.Len() != 0 {
+		t.Fatalf("log = %q; want nothing for a cancelled fetch", buf.String())
+	}
+}
