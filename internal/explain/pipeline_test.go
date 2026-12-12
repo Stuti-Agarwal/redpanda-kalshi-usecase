@@ -41,6 +41,8 @@ type fakeWorld struct {
 	marketErr  error
 	items      []market.Item
 	fetchErr   error
+	fedItems   []market.Item // what a market.Fed fetch returns
+	fedErr     error
 	hasWeather bool
 	seen       map[string]bool // input hashes already stored
 	gotKind    market.Kind
@@ -54,6 +56,9 @@ func (w *fakeWorld) Market(context.Context, string) (market.Market, error) {
 }
 func (w *fakeWorld) HasWeather(market.Market) bool { return w.hasWeather }
 func (w *fakeWorld) Fetch(_ context.Context, k market.Kind, _ market.Market, q string, from, to time.Time) ([]market.Item, error) {
+	if k == market.Fed {
+		return w.fedItems, w.fedErr
+	}
 	w.gotKind, w.gotQuery, w.gotFrom, w.gotTo = k, q, from, to
 	return w.items, w.fetchErr
 }
@@ -452,5 +457,90 @@ func TestInfrastructureErrorsAreReturnedNotPublished(t *testing.T) {
 	w.marketErr = down
 	if _, _, err := run(t, w, &fakeLLM{}, nil, testMv); !errors.Is(err, down) {
 		t.Fatalf("market lookup: %v", err)
+	}
+}
+
+// A Fed decision market on the day of a raise: the statement at 19:00 UTC (2 p.m. EST), the move ten minutes before it.
+func fedWorld() (*fakeWorld, market.Move) {
+	w := world()
+	w.market = market.Market{Ticker: "KXFEDDECISION-26DEC-H25", Title: "Will the Fed raise rates by 25 bps in December 2026?", Series: "KXFEDDECISION", CloseTime: ws.Add(48 * time.Hour)}
+	w.fedItems = []market.Item{{Source: "www.federalreserve.gov", Time: ws, TimeKind: market.TimePublished,
+		Text: "The Committee decided to raise the target range for the federal funds rate by 1/4 percentage point to 4 to 4-1/4 percent"}}
+	mv := market.Move{ID: "KXFEDDECISION-26DEC-H25:" + ws.Add(-10*time.Minute).Format(time.RFC3339), Ticker: "KXFEDDECISION-26DEC-H25",
+		WindowStart: ws.Add(-10 * time.Minute), WindowEnd: ws.Add(-5 * time.Minute), PriceFrom: 0.70, PriceTo: 0.93, Contracts: 4000}
+	return w, mv
+}
+
+const fedSummary = `{"summary":"The FOMC statement raised the target range by a quarter point."}`
+
+func TestFedStatementAfterTheMovePublishesUnexplained(t *testing.T) {
+	w, mv := fedWorld()
+	// The script holds one reply: no route, no extract, no verify call, only the summary.
+	f, _, err := run(t, w, &fakeLLM{replies: []string{fedSummary}}, nil, mv)
+	if err != nil || f.Label != market.Unexplained || f.Status != market.Published || f.Kind != market.Fed || f.ModelCalls != 1 ||
+		f.DecidedBy != "rules" || !f.EvidenceComplete || len(f.Evidence) != 1 || f.Explanation != "The FOMC statement raised the target range by a quarter point." {
+		t.Fatalf("%+v %v", f, err)
+	}
+	// The same statement before the move: explained, and the rule needs no second pass.
+	mv.WindowStart, mv.WindowEnd = ws, ws.Add(5*time.Minute)
+	f, _, err = run(t, w, &fakeLLM{replies: []string{fedSummary}}, nil, mv)
+	if err != nil || f.Label != market.Explained || f.Status != market.Published || f.ModelCalls != 1 {
+		t.Fatalf("before: %+v %v", f, err)
+	}
+}
+
+func TestFedStatementAgainstTheMoveGoesToReviewWithoutAModelCall(t *testing.T) {
+	w, mv := fedWorld()
+	mv.PriceFrom, mv.PriceTo = 0.70, 0.40 // the price fell, yet the Fed raised
+	f, _, err := run(t, w, &fakeLLM{}, nil, mv)
+	if err != nil || f.Label != market.NeedsReview || f.Status != market.Review || f.Kind != market.Fed || f.ModelCalls != 0 ||
+		!strings.Contains(f.Explanation, "points the other way") {
+		t.Fatalf("%+v %v", f, err)
+	}
+	// A hold market reads the same raise as a No: a fall then agrees with it.
+	w.market.Ticker, mv.Ticker = "KXFEDDECISION-26DEC-H0", "KXFEDDECISION-26DEC-H0"
+	f, _, err = run(t, w, &fakeLLM{replies: []string{fedSummary}}, nil, mv)
+	if err != nil || f.Label != market.Unexplained || f.Status != market.Published {
+		t.Fatalf("hold market: %+v %v", f, err)
+	}
+}
+
+func TestFedWithoutAStatementTakesTheNewsPath(t *testing.T) {
+	// The statement page failed and nothing parsed: route and extract as for any news market, and the
+	// failed read keeps the evidence incomplete, so a news item after the move cannot make it unexplained.
+	w, mv := fedWorld()
+	w.fedItems, w.fedErr = nil, errors.New("federalreserve.gov: status 503")
+	w.items = []market.Item{{Time: ws.Add(30 * time.Minute), TimeKind: market.TimePublished, Text: "Fed raises rates by a quarter point, as expected"}}
+	cite := `{"relevant":[{"id":"E1","quote":"Fed raises rates by a quarter point","supports":"yes"}],"summary":"A report of the raise.","confidence":0.9}`
+	f, _, err := run(t, w, &fakeLLM{replies: []string{`{"kind":"news","query":"fed rates","confidence":0.9}`, cite}}, nil, mv)
+	if err != nil || f.Kind != market.News || w.gotKind != market.News || f.EvidenceComplete || f.Label != market.NeedsReview || f.ModelCalls != 2 {
+		t.Fatalf("%+v %v", f, err)
+	}
+}
+
+func TestFedSummaryIsRepairedThenReplaced(t *testing.T) {
+	w, mv := fedWorld()
+	bad := `{"summary":"Insider trading is likely."}`
+	f, _, err := run(t, w, &fakeLLM{replies: []string{"no json", bad, bad}}, nil, mv)
+	if err != nil || f.ModelCalls != 3 || f.Label != market.Unexplained || forbidden(f.Explanation) || f.Explanation != ruleSummary(Decision{Label: market.Unexplained}) {
+		t.Fatalf("%+v %v", f, err)
+	}
+}
+
+func TestParseFedMarket(t *testing.T) {
+	for ticker, want := range map[string]int{"KXFEDDECISION-26DEC-H0": 0, "KXFEDDECISION-26DEC-H25": 25, "KXFEDDECISION-27JAN-C50": -50} {
+		if fm, ok := parseFedMarket(ticker); !ok || fm.bps != want {
+			t.Errorf("%s: %+v %v", ticker, fm, ok)
+		}
+	}
+	for _, ticker := range []string{"KXFEDDECISION-26DEC-H26", "KXFEDDECISION-26XYZ-H0", "KXFEDDECISION-26DEC-C0", "KXFEDFACILITY-26DEC31", "KXHIGHNY-26DEC08-T52"} {
+		if _, ok := parseFedMarket(ticker); ok {
+			t.Errorf("%s parsed", ticker)
+		}
+	}
+	for s, want := range map[string]int{"1/4": 25, "1/2": 50, "3/4": 75, "1": 100, "1-1/4": 125} {
+		if got, ok := basisPoints(s); !ok || got != want {
+			t.Errorf("%s: %d %v", s, got, ok)
+		}
 	}
 }

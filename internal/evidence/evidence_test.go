@@ -32,7 +32,7 @@ func client(t *testing.T, h http.Handler) (*Client, *atomic.Int32) {
 		h.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := New(config.Sources{KalshiURL: srv.URL + "/trade-api/v2/", NWSURL: srv.URL, GDELTURL: srv.URL, RSSURL: srv.URL + "/feed.xml", UserAgent: "test-agent"},
+	c, err := New(config.Sources{KalshiURL: srv.URL + "/trade-api/v2/", NWSURL: srv.URL, GDELTURL: srv.URL, FedURL: srv.URL, RSSURL: srv.URL + "/feed.xml", UserAgent: "test-agent"},
 		&http.Client{Timeout: 2 * time.Second}, strings.NewReader(`{"KXHIGHNY":"KNYC"}`))
 	if err != nil {
 		t.Fatal(err)

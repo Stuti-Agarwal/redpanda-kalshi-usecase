@@ -95,35 +95,67 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 		return f, false, nil
 	}
 
-	// Step 1: route.
-	kind, query, calls, err := Route(ctx, p.d.LLM, m)
-	f.ModelCalls = calls
-	if err != nil {
-		return f, false, err
-	}
-	if kind == market.Weather && !p.d.Evidence.HasWeather(m) {
-		kind = market.News // we only know stations for some series
-	}
-	f.Kind = kind
-	if kind == market.None {
-		f.EvidenceComplete = true
-		f.Explanation = "No public evidence source applies to this market, so the move was not checked against one."
-		return f, false, nil
-	}
-
-	// Enrichment 2: timestamped public information around the move.
-	lookback := newsLookback
-	if kind == market.Weather {
-		lookback = weatherLookback
-	}
 	to := mv.WindowEnd.Add(lookahead)
 	if now := p.o.Now(); now.Before(to) {
 		to = now
 	}
-	items, ferr := p.d.Evidence.Fetch(ctx, kind, m, query, mv.WindowStart.Add(-lookback), to)
-	if ctx.Err() != nil {
-		return f, false, ctx.Err()
+	from := mv.WindowStart.Add(-newsLookback)
+
+	// A Fed decision market is settled by the FOMC statement, so that page is read first, by rule, with no routing.
+	// When no statement for its meeting is in reach, the market takes the news path like any other;
+	// a failed read of the statement page still marks that evidence incomplete.
+	var (
+		kind  market.Kind
+		query string
+		items []market.Item
+		ferr  error
+	)
+	fm, isFed := parseFedMarket(m.Ticker)
+	if fFrom, fTo, inMonth := fm.span(from, to); isFed && inMonth {
+		var got []market.Item
+		got, ferr = p.d.Evidence.Fetch(ctx, market.Fed, m, "", fFrom, fTo)
+		if ctx.Err() != nil {
+			return f, false, ctx.Err()
+		}
+		for _, it := range got {
+			if _, ok := fm.supports(mv, it); ok {
+				items = append(items, it) // a statement for this market's meeting
+			}
+		}
+		if len(items) > 0 {
+			kind = market.Fed
+		}
 	}
+
+	if kind == "" {
+		// Step 1: route.
+		var calls int
+		kind, query, calls, err = Route(ctx, p.d.LLM, m)
+		f.ModelCalls = calls
+		if err != nil {
+			return f, false, err
+		}
+		if kind == market.Weather && !p.d.Evidence.HasWeather(m) {
+			kind = market.News // we only know stations for some series
+		}
+		if kind == market.None {
+			f.Kind, f.EvidenceComplete = kind, true
+			f.Explanation = "No public evidence source applies to this market, so the move was not checked against one."
+			return f, false, nil
+		}
+		// Enrichment 2: timestamped public information around the move.
+		if kind == market.Weather {
+			from = mv.WindowStart.Add(-weatherLookback)
+		}
+		var nerr error
+		items, nerr = p.d.Evidence.Fetch(ctx, kind, m, query, from, to)
+		if ctx.Err() != nil {
+			return f, false, ctx.Err()
+		}
+		ferr = errors.Join(ferr, nerr)
+	}
+	f.Kind = kind
+
 	// Evidence is best-effort: a failed source lowers confidence and blocks "unexplained", it does not fail the move.
 	// So does a list we had to cut on the side before the move: "nothing before" cannot be said of items we never read.
 	tol := tolerance(kind)
@@ -140,16 +172,40 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 		return f, false, nil
 	}
 
-	// Step 2: extract, with the repair loop.
-	ext, n, err := p.extract(ctx, p.d.LLM, mv, m, items)
-	f.ModelCalls += n
-	if errors.Is(err, ErrInvalidOutput) {
-		f.Status = market.ExtractionFailed
-		f.Explanation = "The model did not return usable output for this move."
-		return f, false, nil
-	}
-	if err != nil {
-		return f, false, err
+	var ext Extraction
+	if kind == market.Fed {
+		// The rule picks the citations; the model only writes the summary, and only when there is something to summarise.
+		ext = Extraction{Claimed: len(items), Confidence: 1} // Confidence 1: the rule's answer, not a model's guess
+		for _, it := range items {
+			if yes, _ := fm.supports(mv, it); yes {
+				ext.Supporting = append(ext.Supporting, market.Citation{Item: it, Quote: it.Text})
+			} else {
+				ext.Against++
+			}
+		}
+		if len(ext.Supporting) == 0 {
+			f.Explanation = "The FOMC statement for this meeting points the other way from the move: " + items[0].Text + ". This needs review."
+			return f, false, nil
+		}
+		summary, n, err := summarise(ctx, p.d.LLM, mv, m, ext.Supporting)
+		f.ModelCalls += n
+		if err != nil {
+			return f, false, err
+		}
+		ext.Summary = summary
+	} else {
+		// Step 2: extract, with the repair loop.
+		var n int
+		ext, n, err = p.extract(ctx, p.d.LLM, mv, m, items)
+		f.ModelCalls += n
+		if errors.Is(err, ErrInvalidOutput) {
+			f.Status = market.ExtractionFailed
+			f.Explanation = "The model did not return usable output for this move."
+			return f, false, nil
+		}
+		if err != nil {
+			return f, false, err
+		}
 	}
 
 	// Step 3: decide by rule, on our timestamps.
@@ -160,6 +216,9 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 	}
 	f.PublicInfoBefore, f.LeadTimeSeconds = dec.Before, int64(dec.Lead/time.Second)
 	f.DecidedBy = "model+rules"
+	if kind == market.Fed {
+		f.DecidedBy = "rules"
+	}
 	f.Explanation = ext.Summary
 	if f.Explanation == "" {
 		f.Explanation = ruleSummary(dec)
@@ -178,9 +237,10 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 	// Step 4: confidence, then branch.
 	f.Confidence = Score(Inputs{Coverage: ext.Coverage(), Model: ext.Confidence, Complete: f.EvidenceComplete, Margin: dec.Margin}, p.o.Weights)
 	act := Branch(f.Confidence, p.o.Thresholds)
-	if act == ActPublish && dec.Label == market.Explained {
+	if act == ActPublish && dec.Label == market.Explained && kind != market.Fed {
 		// "Explained" closes a case, and whether the evidence really bears on the move is the model's
 		// judgement, which the quote check cannot test. So it never publishes on one pass, however confident.
+		// On the Fed path a rule, not the model, made that judgement, so there is nothing for a second pass to check.
 		act = ActVerify
 	}
 	switch act {

@@ -69,6 +69,8 @@ const (
 	Weather Kind = "weather"
 	News    Kind = "news"
 	None    Kind = "none"
+	// Fed is chosen by rule from the ticker, never by the model: ParseKind does not accept it.
+	Fed Kind = "fed"
 )
 
 func ParseLabel(s string) (Label, error) {

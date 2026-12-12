@@ -1,4 +1,4 @@
-// Prompt text and JSON schemas for the route, extract and verify steps, and the prompt version constant.
+// Prompt text and JSON schemas for the route, extract, summary and verify steps, and the prompt version constant.
 // Untrusted text is sanitised and wrapped in delimiters it cannot close.
 // Changing a prompt means bumping PromptVersion so findings are recomputed.
 
@@ -14,7 +14,7 @@ import (
 )
 
 // PromptVersion is stored with every finding. Bump it when a prompt, schema or rule changes.
-const PromptVersion = "explain-v3"
+const PromptVersion = "explain-v4"
 
 const (
 	maxTitle    = 300
@@ -58,6 +58,24 @@ Reply with JSON: {"answer": "yes" | "no" | "unclear", "reason": "<one short neut
 ` + guard
 
 var verifySchema = []byte(`{"type":"object","additionalProperties":false,"required":["answer","reason"],"properties":{"answer":{"type":"string","enum":["yes","no","unclear"]},"reason":{"type":"string"}}}`)
+
+const summarySystem = `You summarise public evidence about a price move in a prediction market. A rule has already chosen the evidence and decided the label; you only describe it.
+Reply with JSON: {"summary": "<one or two neutral sentences on what the evidence says>"}
+- Do not say whether the evidence came before or after the move: that is decided elsewhere.
+- Never guess who traded or why, and never use the words manipulation, insider, fraud, illegal or cheating.
+` + guard
+
+var summarySchema = []byte(`{"type":"object","additionalProperties":false,"required":["summary"],"properties":{"summary":{"type":"string"}}}`)
+
+// summaryPrompt shows the rule-picked items without timestamps, as verify does: their order is the rule's question.
+func summaryPrompt(mv market.Move, m market.Market, cites []market.Citation) (system, user string, schema []byte) {
+	var b strings.Builder
+	b.WriteString(moveBlock(mv, m))
+	for _, c := range cites {
+		b.WriteString(wrapUntrusted("ITEM", c.Text) + "\n")
+	}
+	return summarySystem, b.String(), summarySchema
+}
 
 func routePrompt(m market.Market) (system, user string, schema []byte) {
 	return routeSystem, marketBlock(m), routeSchema

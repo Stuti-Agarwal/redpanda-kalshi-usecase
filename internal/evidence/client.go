@@ -1,4 +1,4 @@
-// Adapter for the fixed public sources (Kalshi, NWS, GDELT, one RSS search): shared JSON GET with User-Agent, timeout, size cap and same-host redirect policy; Kalshi market lookup with a small cache.
+// Adapter for the fixed public sources (Kalshi, NWS, GDELT, one RSS search, FOMC statement pages): shared JSON GET with User-Agent, timeout, size cap and same-host redirect policy; Kalshi market lookup with a small cache.
 // Identifiers are validated and path-escaped; no URL taken from a feed is ever dialled.
 // No business rules.
 
@@ -31,6 +31,9 @@ const (
 )
 
 var stationRe = regexp.MustCompile(`^K[A-Z0-9]{3}$`)
+
+// errNotFound marks a 404: for a page keyed by date it means "nothing that day", not a failure.
+var errNotFound = errors.New("not found")
 
 type cachedMarket struct {
 	m  market.Market
@@ -74,6 +77,7 @@ func New(cfg config.Sources, hc *http.Client, stationsJSON io.Reader) (*Client, 
 	cfg.KalshiURL = strings.TrimRight(cfg.KalshiURL, "/")
 	cfg.NWSURL = strings.TrimRight(cfg.NWSURL, "/")
 	cfg.GDELTURL = strings.TrimRight(cfg.GDELTURL, "/")
+	cfg.FedURL = strings.TrimRight(cfg.FedURL, "/")
 	safe := *hc
 	safe.CheckRedirect = sameHost
 	return &Client{cfg: cfg, stations: stations, markets: map[string]cachedMarket{}, hc: &safe}, nil
@@ -113,6 +117,8 @@ func (c *Client) get(ctx context.Context, rawURL, accept string, decode func(io.
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		return fmt.Errorf("%s: status %d", req.URL.Host, resp.StatusCode)
+	case resp.StatusCode == http.StatusNotFound:
+		return retry.Permanent(fmt.Errorf("%s: status 404: %w", req.URL.Host, errNotFound))
 	case resp.StatusCode >= 300:
 		return retry.Permanent(fmt.Errorf("%s: status %d", req.URL.Host, resp.StatusCode))
 	}
@@ -204,6 +210,8 @@ func (c *Client) fetch(ctx context.Context, kind market.Kind, m market.Market, q
 		return c.weather(ctx, st, from, to)
 	case market.News:
 		return c.news(ctx, query, from, to)
+	case market.Fed:
+		return c.fed(ctx, from, to)
 	}
 	return nil, retry.Permanent(fmt.Errorf("evidence: no source for kind %q", kind))
 }
