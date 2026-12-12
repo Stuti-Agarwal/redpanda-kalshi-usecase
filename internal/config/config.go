@@ -5,8 +5,10 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"strconv"
 	"time"
@@ -202,12 +204,12 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		BreakerWait:     e.duration("BREAKER_COOLDOWN", 30*time.Second),
 	}
 	c.Verify = LLM{
-		BaseURL: firstNonEmpty(e.opt("VERIFY_BASE_URL"), c.LLM.BaseURL),
-		Model:   firstNonEmpty(e.opt("VERIFY_MODEL"), c.LLM.Model),
-		APIKey:  firstNonEmpty(e.opt("VERIFY_API_KEY"), c.LLM.APIKey),
+		BaseURL: cmp.Or(e.opt("VERIFY_BASE_URL"), c.LLM.BaseURL),
+		Model:   cmp.Or(e.opt("VERIFY_MODEL"), c.LLM.Model),
+		APIKey:  cmp.Or(e.opt("VERIFY_API_KEY"), c.LLM.APIKey),
 		Timeout: c.LLM.Timeout, MaxTokens: c.LLM.MaxTokens,
 		// Its own setting, so a thinking verifier can sit next to a main model with thinking off. Unset: the main model's.
-		ReasoningEffort: firstNonEmpty(e.opt("VERIFY_REASONING_EFFORT"), c.LLM.ReasoningEffort),
+		ReasoningEffort: cmp.Or(e.opt("VERIFY_REASONING_EFFORT"), c.LLM.ReasoningEffort),
 	}
 	c.LLM.ReasoningEffort = Effort(c.LLM)
 	c.Verify.ReasoningEffort = Effort(c.Verify)
@@ -222,7 +224,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		"need 0 < CONF_VERIFY < CONF_PUBLISH <= 1")
 	w := c.Weights
 	e.check(w.Coverage >= 0 && w.Model >= 0 && w.Complete >= 0 && w.Margin >= 0 &&
-		abs(w.Coverage+w.Model+w.Complete+w.Margin-1) < 1e-6, "W_* weights must be non-negative and sum to 1")
+		math.Abs(w.Coverage+w.Model+w.Complete+w.Margin-1) < 1e-6, "W_* weights must be non-negative and sum to 1")
 	e.check(c.LLM.MaxTokens >= 200, "LLM_MAX_TOKENS must be at least 200")
 	e.check(c.NearCloseReview >= 0, "NEAR_CLOSE_REVIEW_CONTRACTS must not be negative")
 	e.check(c.Attempts >= 1, "HANDLER_ATTEMPTS must be at least 1")
@@ -277,18 +279,4 @@ func mask(s string) string {
 		return ""
 	}
 	return "***"
-}
-
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
-func abs(f float64) float64 {
-	if f < 0 {
-		return -f
-	}
-	return f
 }
