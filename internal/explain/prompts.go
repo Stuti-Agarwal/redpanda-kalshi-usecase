@@ -100,6 +100,9 @@ func wrapUntrusted(label, text string) string {
 	return "<<<" + label + "\n" + text + "\n>>>"
 }
 
+// delimiters shortens a run of three brackets by one; Sanitize repeats it until none is left.
+var delimiters = strings.NewReplacer("<<<", "<<", ">>>", ">>")
+
 // Sanitize makes fetched text safe to place in a prompt: control and invisible
 // characters go, whitespace collapses, our delimiters cannot appear, length is capped.
 func Sanitize(s string, max int) string {
@@ -114,7 +117,7 @@ func Sanitize(s string, max int) string {
 	}, s)
 	s = strings.Join(strings.Fields(s), " ")
 	for strings.Contains(s, "<<<") || strings.Contains(s, ">>>") {
-		s = strings.NewReplacer("<<<", "<<", ">>>", ">>").Replace(s)
+		s = delimiters.Replace(s)
 	}
 	if r := []rune(s); len(r) > max {
 		s = string(r[:max])
