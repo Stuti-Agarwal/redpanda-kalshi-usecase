@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -127,5 +128,20 @@ func TestMarketLookupOutageHoldsTheMove(t *testing.T) {
 	}
 	if len(f.produced) != 1 || f.produced[0] != "kalshi.findings" {
 		t.Fatalf("a healthy move was dead-lettered during a Kalshi outage: produced %v", f.produced)
+	}
+}
+
+// Fails if the evidence client keeps the default transport's own 10 s TLS handshake limit.
+func TestFetchClientLetsTheTimeoutGovernTheHandshake(t *testing.T) {
+	c := fetchClient(25 * time.Second)
+	tr, ok := c.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport is %T, want *http.Transport", c.Transport)
+	}
+	if tr.TLSHandshakeTimeout != 0 || c.Timeout != 25*time.Second {
+		t.Fatalf("handshake limit %v, client timeout %v", tr.TLSHandshakeTimeout, c.Timeout)
+	}
+	if tr.Proxy == nil {
+		t.Fatal("clone lost the default transport's proxy setting")
 	}
 }

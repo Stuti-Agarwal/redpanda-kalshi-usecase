@@ -39,6 +39,14 @@ func main() {
 	}
 }
 
+// fetchClient lets FETCH_TIMEOUT govern the whole request. The default transport also caps the TLS handshake
+// at 10 s on its own, and in the live run of 12 December 2026 GDELT's handshakes took 10 to 14 s.
+func fetchClient(timeout time.Duration) *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSHandshakeTimeout = 0 // 0 means no limit of its own; the client timeout still bounds it
+	return &http.Client{Timeout: timeout, Transport: t}
+}
+
 // paused tells the consumer to stop taking moves and hold the one in hand. Every move needs the model,
 // the database (the seen-check comes first) and the Kalshi market lookup, so an outage of any is not that move's fault:
 // dead-lettering during it would empty the topic into the DLQ.
@@ -77,7 +85,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
-	ev, err := evidence.New(cfg.Sources, &http.Client{Timeout: cfg.Sources.Timeout}, stations)
+	ev, err := evidence.New(cfg.Sources, fetchClient(cfg.Sources.Timeout), stations)
 	stations.Close()
 	if err != nil {
 		return err
