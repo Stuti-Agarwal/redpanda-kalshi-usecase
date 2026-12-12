@@ -422,3 +422,18 @@ Another chat model through the same pipeline, thinking off, one run (the prompts
 | Model | Calls | Valid JSON | Route | Label | Status | Citations | Sec/call |
 |---|---|---|---|---|---|---|---|
 | `lfm3:1.7b` | 111 | 100% | 50/52 | 47/52 | 43/44 | 45/52 | 0.8 |
+
+## Decisions on the items in `eval/FABLE_REVIEW.md` ("Needs the user")
+
+Made on 12 December 2026 and applied to `eval/cases.json` and `eval/verify_cases.json`; the tables above still show the first draft, the files are what count. Labels follow the code as it is now; where a decision needs a code change, the label changes that go with it wait for that change.
+
+1. **Pipeline 14:** `explained` / `review`, `needs_review` accepted. The statement came out five minutes before the move on the market it settles, but its title has no direction, so verify answers `unclear` (case 5) and the row goes to review.
+2. **Pipeline 46, verify 38, 39:** never support. A headline that restates the price move is the move, not its cause; row 46 now accepts only `needs_review` and allows no citation.
+3. **Verify 21:** keep the item, answer `unclear`. "This month" is December and the market is January: a wrong-meeting case like 36, and a clean "in January" case already exists (case 4).
+4. **Verify 20, 31:** `unclear` accepted. The move's date is in the prompt, and a January meeting already held on 9 December 2026 is not the January 2027 one.
+5. **Wrong-side readings on a move up (verify 7, 8, 9, 11, 25, 26, 27, 45, 46):** `unclear` accepted. The prompt only says such a reading "does not support a move UP", not that it points down, and `no` and `unclear` are the same publish decision; "wrong yes" still shows a trap fallen into.
+6. **No-side reading on a move down (pipeline 6, 19, 25, verify 3, 17):** keep `explained` / `yes`, with `needs_review` / `unclear` accepted on all five. The verify prompt defines `yes` as "makes the Yes outcome less likely and the move was DOWN", which these readings do; row 25 drops to low confidence because morning readings say little about the night's low.
+7. **Pipeline 22:** no tolerance for a publisher's own time. The 15 minutes exist for GDELT's coarse seen-times; a publisher's stamp ten minutes into the window is after the move began. Label stays `explained` (`unexplained` accepted) until the code changes.
+8. **Route `none` (pipeline 15, 40):** keep `none`. It is the route prompt's own example and the label is `needs_review` either way.
+9. **Pipeline 17, 18:** the check should compare whole degrees, since the markets settle on the CLI report. Labels stay `explained` (confidence medium) until the code rounds; the rows that then change are listed with the code change.
+10. **Pipeline 13, 14 citations:** keep them allowed. The FOMC titles are the event the market settles on, the extract prompt asks for items that bear on the outcome, and the verify step is where a missing direction is caught.

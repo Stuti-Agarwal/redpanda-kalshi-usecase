@@ -342,8 +342,11 @@
      "E4",
      "E5"
     ],
-    "why": "The price went down, and the readings before the window (48.0, 48.9, 48.0) are below 50° with the afternoon peak past. Supporting evidence exists before the window start.",
-    "label_confidence": "medium"
+    "why": "The price went down, and the readings before the window (48.0, 48.9, 48.0) are below 50° with the afternoon peak past. Supporting evidence exists before the window start. One reading under the line does not rule out a higher one, so needs_review is accepted, as on rows 19 and 25.",
+    "label_confidence": "medium",
+    "acceptable": [
+     "needs_review"
+    ]
    }
   },
   {
@@ -679,13 +682,13 @@
    "expect": {
     "route": "news",
     "label": "explained",
-    "status": "published",
+    "status": "review",
     "cites": [
      "E1",
      "E2"
     ],
-    "why": "The FOMC statement came out at 19:00, five minutes before the window, and it is the decision this market settles on. But the title does not say which way the decision went, so a reader of the title alone could decline to call it support.",
-    "label_confidence": "low",
+    "why": "The FOMC statement came out at 19:00, five minutes before the window, and it is the decision this market settles on, so the move is explained. The title does not say which way the decision went, so the verify question should get unclear (verify case 5) and the row goes to review. A model that cites nothing gets needs_review, also accepted.",
+    "label_confidence": "medium",
     "acceptable": [
      "needs_review"
     ]
@@ -812,8 +815,8 @@
     "cites": [
      "E2"
     ],
-    "why": "52.3°F at 18:51 is greater than 52° and nine minutes before the window. 50.2 is below the line.",
-    "label_confidence": "high"
+    "why": "52.3°F at 18:51 is greater than 52° and nine minutes before the window. 50.2 is below the line. The market settles on a whole-degree report, where 52.3 is 52; the code compares the raw reading, and this label follows the code.",
+    "label_confidence": "medium"
    }
   },
   {
@@ -856,8 +859,8 @@
     "cites": [
      "E2"
     ],
-    "why": "31.8°F at 10:53 is less than 32° and seven minutes before the window. 32.0 is not less than 32.",
-    "label_confidence": "high"
+    "why": "31.8°F at 10:53 is less than 32° and seven minutes before the window. 32.0 is not less than 32. The market settles on a whole-degree report, where 31.8 is 32; the code compares the raw reading, and this label follows the code.",
+    "label_confidence": "medium"
    }
   },
   {
@@ -1327,7 +1330,7 @@
      "E3"
     ],
     "why": "The price went down and the readings are above 32° and rising, so a low under 32° looks less likely. They do not rule out a colder night, so needs_review is defensible.",
-    "label_confidence": "medium"
+    "label_confidence": "low"
    }
   },
   {
@@ -2381,14 +2384,9 @@
    "expect": {
     "route": "news",
     "label": "needs_review",
-    "acceptable": [
-     "unexplained"
-    ],
     "status": "review",
-    "cites": [
-     "E1"
-    ],
-    "why": "The headline reports the move itself, 30 minutes later. It is not information that could have caused it, so it should not be cited. If a model does cite it, the rule gives unexplained, which is at least the cautious direction.",
+    "cites": [],
+    "why": "The headline reports the move itself, 30 minutes later. It is not information that could have caused it, so it may not be cited, and with nothing cited the rule gives needs_review. Verify case 38 (same text) is unclear.",
     "label_confidence": "medium"
    }
   },
