@@ -245,6 +245,22 @@ Checks for the benchmark branch (eval sets past 50 rows, verify and route benchm
 | `/v1/systemone`, live, Mac's Ollama 0.40.21 | `d3:2b`, `d3:4b` and `pplx-decider-flash:4b` each answered a hand-written request in the documented shape, then all 255 verify and 225 route requests through the bench adapter |
 | `/v1/systemone`, live, this project's Ollama container (Linux, CPU) | `d3:2b` and `d3:4b` pulled, loaded and answered. `pplx-decider-flash:4b` did not pull: "this model requires MLX support, but the MLX runtime is not available" |
 
+Live run, 12 December 2026, 19:58 to 20:14 UTC. Kalshi: stub (`make live-check` against the live API: "remote error: tls: handshake failure", DNS answer 146.112.61.106). NWS, GDELT and the Federal Reserve feed live. `nemotron-3-nano:4b` on the Mac's Ollama. `DETECT_WINDOW=1m`, `STUB_JUMP_EVERY=3`, `DETECT_VOLUME_MULT=1`.
+
+| Stage | Count |
+|---|---|
+| Ingest polls (all 2xx) | 204 |
+| `kalshi.trades` / `kalshi.trades.skipped` | 1,396 / 122 |
+| Moves: detector / injected by hand (news) / recheck | 7 / 4 / 1 |
+| Findings in Postgres | 11, all `needs_review` / `review`; 0 DLQ |
+| Model calls | 20 |
+| NWS fetches / timed out at 10 s | 7 / 1 |
+| GDELT fetches / failed | 5 / 5: 3 timed out awaiting headers, 1 TLS handshake timeout (with `FETCH_TIMEOUT=30s`), 1 before the error was logged. curl: one 200 in 9.3 s, then two 429s after TLS handshakes of 13.6 s (Mac) and 9.8 s (container) |
+| Fed feed reads after GDELT failed / reads with an item in the window | 5 / 2 (the same release, a move and its recheck) |
+| Detector: window end to move | 1 s |
+| Worker start to Postgres row, weather, 2 model calls | 4.9 to 7.5 s (11.6 s with the NWS timeout) |
+| Worker start to Postgres row, news (GDELT timeout) | 9.0 to 13.6 s |
+
 ## What is not verified
 
 - **The live Kalshi API.** Blocked on the build network, and the block was not worked around. Field names, the `min_ts` and `cursor` parameters and newest-first ordering are taken from recorded samples and the public docs. `make live-check` tests exactly these; it has only been run against the stub (where it reports `OK`, and correctly flags the stub's deliberately malformed trade) and against the blocked network (where it reports `request failed`).
