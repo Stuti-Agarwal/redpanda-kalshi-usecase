@@ -1,6 +1,6 @@
 {
   "status": "draft: model-made labels (Claude Fable), not human-reviewed",
-  "about": "Same rows, inputs, order and test split as cases.json; only `expect` differs. The labels here were made by a model (Claude Fable) from the inputs and the rules in internal/explain, without sight of the labels in cases.json, and nobody has reviewed them. Citation ids are the ones the pipeline gives after it sorts and trims the items. eval/FABLE_REVIEW.md lists where the two sets differ.",
+  "about": "Same rows, inputs, order and test split as cases.json; only `expect` differs. The labels here were made by a model (Claude Fable) from the inputs and the rules in internal/explain, without sight of the labels in cases.json, and nobody has reviewed them. Citation ids are the ones the pipeline gives after it sorts and trims the items.",
   "test": [
     9,
     10,

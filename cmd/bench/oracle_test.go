@@ -39,9 +39,9 @@ func (m ideal) Complete(_ context.Context, _, user string, schema []byte) (strin
 	return string(b), err
 }
 
-// Both label sets are held to the rules: the draft, and the model-made second set (eval/FABLE_REVIEW.md).
+// Both label sets are held to the rules: the draft, and the model-made second set (eval/*.fable.json).
 func TestDraftLabelsFollowTheRulesGivenAnIdealModel(t *testing.T) {
-	// Row 7's frozen draft no longer matches the rules (listed in eval/REVIEW.md); row 14 expects a real verifier to answer unclear.
+	// Row 7's frozen draft no longer matches the rules; row 14 expects a real verifier to answer unclear.
 	t.Run("draft", func(t *testing.T) {
 		labelsFollowTheRules(t, "../../eval/cases.json", map[int]string{
 			7:  "near close with 4,210 contracts: now review, drafted published before that rule existed",

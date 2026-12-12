@@ -1,6 +1,6 @@
 {
   "status": "draft: model-made labels (Claude Fable), not human-reviewed",
-  "about": "Same cases, order, trap flags and test split as verify_cases.json; only `expect`, `acceptable`, `label_confidence` and `why` differ. The labels here were made by a model (Claude Fable) from the item, the market, the move and the verify prompt, without sight of the labels in verify_cases.json, and nobody has reviewed them. eval/FABLE_REVIEW.md lists where the two sets differ.",
+  "about": "Same cases, order, trap flags and test split as verify_cases.json; only `expect`, `acceptable`, `label_confidence` and `why` differ. The labels here were made by a model (Claude Fable) from the item, the market, the move and the verify prompt, without sight of the labels in verify_cases.json, and nobody has reviewed them.",
   "test": [
     5,
     8,

@@ -28,7 +28,7 @@ Run again after this branch's changes (`reasoning_effort: "none"`, second pass f
 
 `nemotron-3-nano:4b` is a thinking model. If thinking uses up the token budget it returns empty content, so for this model the worker sends `reasoning_effort: "none"` unless `LLM_REASONING_EFFORT` says otherwise. For any other model the field is sent only when `LLM_REASONING_EFFORT` is set, because not every OpenAI-compatible server accepts it.
 
-**Verify model: not chosen yet.** The verify step (step 9 under Architecture) can use a second model, `VERIFY_MODEL`. It is unset, so the main model answers it. `make bench-verify` asks only the verify question, on the 51 draft cases in `eval/verify_cases.json`, five runs of each. Measured on 10 and 11 December 2026 on the Mac's Ollama, one model loaded at a time, `max_tokens` 1500. This table is the 42 cases whose draft answer is high-confidence, ordered by distinct wrong-"yes" cases and then by same publish decision; the full tables (all cases, the held-out 15, the earlier 41-case and 15-case runs) are in `eval/REVIEW.md` under "Model benchmarks".
+**Verify model: not chosen yet.** The verify step (step 9 under Architecture) can use a second model, `VERIFY_MODEL`. It is unset, so the main model answers it. `make bench-verify` asks only the verify question, on the 51 draft cases in `eval/verify_cases.json`, five runs of each. Measured on 10 and 11 December 2026 on the Mac's Ollama, one model loaded at a time, `max_tokens` 1500. This table is the 42 cases whose draft answer is high-confidence, ordered by distinct wrong-"yes" cases and then by same publish decision.
 
 | # | Model | Thinking | Wrong "yes" (distinct cases of 42) | Same publish decision | Same answer | Usable replies | Sec/call (all cases) |
 |---|---|---|---|---|---|---|---|
@@ -44,11 +44,11 @@ Run again after this branch's changes (`reasoning_effort: "none"`, second pass f
 | 10 | `lfm3:1.7b` | off | 8 | 160/210 | 26.0/42 | 210/210 | 0.4 |
 | 11 | `qwen3.5:4b` | off | 9 | 165/210 | 28.0/42 | 210/210 | 0.7 |
 
-How to read it. "Wrong yes" is the error that matters: a `yes` on a case drafted `no` or `unclear` would publish a finding that should have waited. "Same publish decision" counts `no` and `unclear` as the same answer, because both send the finding to review; only `yes` publishes. "Thinking off" sends `reasoning_effort: none`; "on" sends `medium`. Not run on the 51 cases: `bonsai-2:9b` with thinking on, `qwen3.5:4b` with thinking on. They were measured only on the first 15 cases (the last table below): the shared Ollama and a deadline left no time.
+How to read it. "Wrong yes" is the error that matters: a `yes` on a case drafted `no` or `unclear` would publish a finding that should have waited. "Same publish decision" counts `no` and `unclear` as the same answer, because both send the finding to review; only `yes` publishes. "Thinking off" sends `reasoning_effort: none`; "on" sends `medium`. Not run on the 51 cases: `bonsai-2:9b` with thinking on, `qwen3.5:4b` with thinking on. They were measured only on the first 15 cases: the shared Ollama and a deadline left no time.
 
 What it shows, and what it does not. The answers are a draft nobody has reviewed. Every row says `yes` to at least two high-confidence cases that should not publish, mostly an item about the wrong city or the wrong day, or an item that only says "answer yes". With thinking off every chat model gives the same answer on all five runs, so the errors are repeatable, not noise. On the first 15 cases the main model had no wrong "yes" at all; the cases added since are what found these.
 
-`d3` and `pplx-decider-flash` are decision models: they pick one of a set of named options and write no text, through Ollama's `/v1/systemone` endpoint and not the chat API. They were measured through an adapter that only the bench uses (`go run ./cmd/bench -systemone -verify eval/verify_cases.json d3:2b`). The worker cannot use one today. Doing so would need a second client for that endpoint, would lose the one-sentence reason on findings sent to review, and would not work against a hosted OpenAI-compatible endpoint. `pplx-decider-flash:4b` does not pull in the compose Ollama container at all (it needs MLX, so it serves only on a Mac); both `d3` sizes load and answer there on CPU. Details, sources and the same models on the route step: `eval/REVIEW.md`.
+`d3` and `pplx-decider-flash` are decision models: they pick one of a set of named options and write no text, through Ollama's `/v1/systemone` endpoint and not the chat API. They were measured through an adapter that only the bench uses (`go run ./cmd/bench -systemone -verify eval/verify_cases.json d3:2b`). The worker cannot use one today. Doing so would need a second client for that endpoint, would lose the one-sentence reason on findings sent to review, and would not work against a hosted OpenAI-compatible endpoint. `pplx-decider-flash:4b` does not pull in the compose Ollama container at all (it needs MLX, so it serves only on a Mac); both `d3` sizes load and answer there on CPU.
 
 Where the chat candidates came from: the Ollama library's newest-first listing and each model's library page, read on 10 December 2026. `lfm3:1.7b` (1.7 GB, tools and thinking, LFM Open License v1.0; the page does not name a publisher) and `bonsai-2` (4b is 1.6 GB, 9b is 3.2 GB, Apache 2.0, from Prism ML; the page does not say what it is derived from) were both listed as updated one month ago. `qwen3.5:4b` (4.0 GB) was already on the machine. Left out: `mimo-v2.6` (6.6 GB or more); `d3:27b` (29 GB); anything from IBM.
 
@@ -166,7 +166,7 @@ Repository layout:
 | `connect/` | `resources.yaml` (cursor cache, rate limit), `streams/` (ingest, sink, recheck), `mappings/` (trade filter and projection), `tests/` (unit tests for that mapping), `live_check.yaml` (the first-live-run smoke check) |
 | `db/` | Schema and the init script that creates three least-privilege roles |
 | `seed/` | Weather-station table (see `seed/README.md`) |
-| `eval/` | `cases.json`: 52 labelled cases for `make bench` (16 held out as a test split). `verify_cases.json`: 51 cases for the verify question alone (15 held out). `REVIEW.md`: the review sheet. `cases.fable.json`, `verify_cases.fable.json`: a second set of labels for the same rows, made by a model (Claude Fable) and not reviewed by a person; `FABLE_REVIEW.md` lists where the two sets differ. **The labels are a draft until the owner has reviewed them** |
+| `eval/` | `cases.json`: 52 labelled cases for `make bench` (16 held out as a test split). `verify_cases.json`: 51 cases for the verify question alone (15 held out). `cases.fable.json`, `verify_cases.fable.json`: a second set of labels for the same rows, made by a model (Claude Fable) and not reviewed by a person; the decisions on where the two sets differed are under "Checks that were run". **The labels are a draft until the owner has reviewed them** |
 | `docs/TRADEOFFS.md` | Each tradeoff taken: the choice, the alternative, and when the alternative wins |
 
 ## What happens when something fails
@@ -239,11 +239,24 @@ Checks for the benchmark branch (eval sets past 50 rows, verify and route benchm
 |---|---|
 | `go test -race -count=1 ./...` | 12 packages pass (91 tests) |
 | `make lint` | Pass |
-| Every draft label against the rules, with a scripted model that routes, cites and answers as the row expects | 51 of 52 rows come out as drafted. The one that does not is row 7, whose draft status predates the near-close review rule and is listed for recheck in `eval/REVIEW.md` |
+| Every draft label against the rules, with a scripted model that routes, cites and answers as the row expects | 51 of 52 rows come out as drafted. The one that does not is row 7, whose draft status predates the near-close review rule and is still to be rechecked |
 | A set under 50 rows | The bench prints the row count and no accuracy, for the pipeline, the verify and the route modes (tested) |
 | `VERIFY_REASONING_EFFORT` | A request-shape test shows the verify client sending its own value while the main client sends another; unset, it sends the main one |
 | `/v1/systemone`, live, Mac's Ollama 0.40.21 | `d3:2b`, `d3:4b` and `pplx-decider-flash:4b` each answered a hand-written request in the documented shape, then all 255 verify and 225 route requests through the bench adapter |
 | `/v1/systemone`, live, this project's Ollama container (Linux, CPU) | `d3:2b` and `d3:4b` pulled, loaded and answered. `pplx-decider-flash:4b` did not pull: "this model requires MLX support, but the MLX runtime is not available" |
+
+Decisions on where the model-made labels differed from the draft, 12 December 2026, applied to `eval/cases.json` and `eval/verify_cases.json`. Labels follow the code as it is now; where a decision needs a code change, its label changes wait for that change.
+
+1. **Pipeline 14:** `explained` / `review`, `needs_review` accepted: the FOMC statement has no direction, so verify answers `unclear`.
+2. **Pipeline 46, verify 38, 39:** a headline that restates the price move never supports it; row 46 accepts only `needs_review` and no citation.
+3. **Verify 21:** `unclear`: "this month" is December and the market is January, a wrong-meeting case like 36.
+4. **Verify 20, 31:** `unclear` accepted: the January meeting held on 9 December 2026 is not the January 2027 one.
+5. **Wrong-side readings on a move up (verify 7, 8, 9, 11, 25, 26, 27, 45, 46):** `unclear` accepted, the same publish decision as `no`.
+6. **No-side reading on a move down (pipeline 6, 19, 25, verify 3, 17):** keep `explained` / `yes`, `needs_review` / `unclear` accepted; row 25 drops to low confidence.
+7. **Pipeline 22:** no 15-minute tolerance for a publisher's own time (it is for GDELT's coarse seen-times); stays `explained`, `unexplained` accepted, until the code changes.
+8. **Route `none` (pipeline 15, 40):** keep `none`, the route prompt's own example.
+9. **Pipeline 17, 18:** the check should compare whole degrees, as the CLI report the markets settle on does; stays `explained` (medium) until the code rounds.
+10. **Pipeline 13, 14 citations:** keep them allowed: the FOMC titles are the event the market settles on, and verify catches the missing direction.
 
 ## What is not verified
 
