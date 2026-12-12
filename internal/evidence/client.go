@@ -24,7 +24,6 @@ import (
 
 const (
 	maxBody    = 2 << 20 // 2 MB
-	maxItems   = 30
 	maxRules   = 4000
 	marketTTL  = 10 * time.Minute
 	maxMarkets = 5000
@@ -184,7 +183,8 @@ func (c *Client) HasWeather(m market.Market) bool {
 	return ok
 }
 
-// Fetch returns evidence items, oldest first, at most maxItems, each stamped with our own fetch time.
+// Fetch returns evidence items, oldest first, each stamped with our own fetch time.
+// No cap here: explain caps the list itself, so it can tell when items before the move were cut.
 func (c *Client) Fetch(ctx context.Context, kind market.Kind, m market.Market, query string, from, to time.Time) ([]market.Item, error) {
 	items, err := c.fetch(ctx, kind, m, query, from, to)
 	now := time.Now().UTC()
@@ -206,12 +206,4 @@ func (c *Client) fetch(ctx context.Context, kind market.Kind, m market.Market, q
 		return c.news(ctx, query, from, to)
 	}
 	return nil, retry.Permanent(fmt.Errorf("evidence: no source for kind %q", kind))
-}
-
-// lastN keeps the newest n of items sorted oldest first.
-func lastN(items []market.Item, n int) []market.Item {
-	if len(items) > n {
-		return items[len(items)-n:]
-	}
-	return items
 }

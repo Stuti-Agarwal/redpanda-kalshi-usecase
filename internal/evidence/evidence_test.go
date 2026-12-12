@@ -333,3 +333,20 @@ func TestMarketDownOnlyForTransientFailures(t *testing.T) {
 		t.Fatalf("a good answer must clear the mark: %v", err)
 	}
 }
+
+// A five-minute station fills a twelve-hour window with 144 readings. Cutting them here would drop the
+// oldest ones, the readings before the move, without explain ever learning that the list was cut.
+func TestWeatherKeepsEveryObservation(t *testing.T) {
+	from := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	c, _ := client(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var obs []string
+		for i := range 40 {
+			obs = append(obs, fmt.Sprintf(`{"properties":{"timestamp":%q,"temperature":{"value":10}}}`, from.Add(time.Duration(i)*5*time.Minute).Format(time.RFC3339)))
+		}
+		fmt.Fprintf(w, `{"features":[%s]}`, strings.Join(obs, ","))
+	}))
+	items, err := c.Fetch(ctx, market.Weather, market.Market{Series: "KXHIGHNY"}, "", from, from.Add(12*time.Hour))
+	if err != nil || len(items) != 40 || !items[0].Time.Equal(from) {
+		t.Fatalf("%v: got %d items", err, len(items))
+	}
+}
