@@ -11,7 +11,7 @@ import (
 )
 
 type Metrics struct {
-	Records      *prometheus.CounterVec // result: ok | dlq per record, plus skipped for seen-check skips (also counted as ok)| skipped | dlq | error
+	Records      *prometheus.CounterVec // result: ok | dlq per record, plus skipped for seen-check skips (also counted as ok)
 	Moves        prometheus.Counter
 	LateTrades   prometheus.Counter
 	BadTrades    prometheus.Counter
