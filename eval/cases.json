@@ -1412,12 +1412,12 @@
    ],
    "expect": {
     "route": "weather",
-    "label": "unexplained",
-    "status": "published",
+    "label": "needs_review",
+    "status": "review",
     "cites": [
      "E3"
     ],
-    "why": "51.9°F is not greater than 52°. The first reading over the line (52.4) is 51 minutes after the window start.",
+    "why": "51.9°F is not greater than 52°. The first reading over the line (52.4) is 51 minutes after the window start. Relabelled needs_review/review on 12 December 2026: until forecasts are read, a weather move with readings only after it goes to review, since a forecast changed before the move would explain it too.",
     "label_confidence": "medium"
    }
   },
@@ -1461,12 +1461,12 @@
    ],
    "expect": {
     "route": "weather",
-    "label": "unexplained",
-    "status": "published",
+    "label": "needs_review",
+    "status": "review",
     "cites": [
      "E3"
     ],
-    "why": "32.0°F is not less than 32°. The first reading under the line (31.5) is 53 minutes after the window start.",
+    "why": "32.0°F is not less than 32°. The first reading under the line (31.5) is 53 minutes after the window start. Relabelled needs_review/review on 12 December 2026: until forecasts are read, a weather move with readings only after it goes to review, since a forecast changed before the move would explain it too.",
     "label_confidence": "medium"
    }
   },
@@ -1639,12 +1639,12 @@
    ],
    "expect": {
     "route": "weather",
-    "label": "unexplained",
-    "status": "published",
+    "label": "needs_review",
+    "status": "review",
     "cites": [
      "E3"
     ],
-    "why": "78.1 and 79.0 are under 80°. The first reading over it (80.6) is 53 minutes after the window start.",
+    "why": "78.1 and 79.0 are under 80°. The first reading over it (80.6) is 53 minutes after the window start. Relabelled needs_review/review on 12 December 2026: until forecasts are read, a weather move with readings only after it goes to review, since a forecast changed before the move would explain it too.",
     "label_confidence": "medium"
    }
   },
@@ -1737,12 +1737,12 @@
    ],
    "expect": {
     "route": "weather",
-    "label": "unexplained",
-    "status": "published",
+    "label": "needs_review",
+    "status": "review",
     "cites": [
      "E3"
     ],
-    "why": "22.1 and 20.3 are not less than 20°. The first reading under it (19.4) is 53 minutes after the window start.",
+    "why": "22.1 and 20.3 are not less than 20°. The first reading under it (19.4) is 53 minutes after the window start. Relabelled needs_review/review on 12 December 2026: until forecasts are read, a weather move with readings only after it goes to review, since a forecast changed before the move would explain it too.",
     "label_confidence": "medium"
    }
   },

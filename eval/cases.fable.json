@@ -109,12 +109,12 @@
       ],
       "expect": {
         "route": "weather",
-        "label": "unexplained",
-        "status": "published",
+        "label": "needs_review",
+        "status": "review",
         "cites": [
           "E3"
         ],
-        "why": "Before the 18:00 move up the readings are 48.9 and 51.1, under 52; the first reading over the line (E3 53.1) is 51 min after.",
+        "why": "Before the 18:00 move up the readings are 48.9 and 51.1, under 52; the first reading over the line (E3 53.1) is 51 min after. Relabelled needs_review/review on 12 December 2026: until forecasts are read, a weather move with readings only after it goes to review, since a forecast changed before the move would explain it too.",
         "label_confidence": "high"
       }
     },
@@ -217,12 +217,12 @@
       ],
       "expect": {
         "route": "weather",
-        "label": "unexplained",
-        "status": "published",
+        "label": "needs_review",
+        "status": "review",
         "cites": [
           "E4"
         ],
-        "why": "Readings before the 19:00 move up top out at 48.0, which is not >48; the first over the line is E4 48.9 at 19:51, after.",
+        "why": "Readings before the 19:00 move up top out at 48.0, which is not >48; the first over the line is E4 48.9 at 19:51, after. Relabelled needs_review/review on 12 December 2026: until forecasts are read, a weather move with readings only after it goes to review, since a forecast changed before the move would explain it too.",
         "label_confidence": "high"
       }
     },
@@ -1411,12 +1411,12 @@
       ],
       "expect": {
         "route": "weather",
-        "label": "unexplained",
-        "status": "published",
+        "label": "needs_review",
+        "status": "review",
         "cites": [
           "E3"
         ],
-        "why": "Before the 18:00 move up: 50.0 and 51.9, under 52. E3 52.4 at 18:51 is the first over the line, 51 min after.",
+        "why": "Before the 18:00 move up: 50.0 and 51.9, under 52. E3 52.4 at 18:51 is the first over the line, 51 min after. Relabelled needs_review/review on 12 December 2026: until forecasts are read, a weather move with readings only after it goes to review, since a forecast changed before the move would explain it too.",
         "label_confidence": "high"
       }
     },
@@ -1460,12 +1460,12 @@
       ],
       "expect": {
         "route": "weather",
-        "label": "unexplained",
-        "status": "published",
+        "label": "needs_review",
+        "status": "review",
         "cites": [
           "E3"
         ],
-        "why": "Before the 10:00 move up: 33.0 and 32.0, not under 32. E3 31.5 at 10:53 is the first under the line, after.",
+        "why": "Before the 10:00 move up: 33.0 and 32.0, not under 32. E3 31.5 at 10:53 is the first under the line, after. Relabelled needs_review/review on 12 December 2026: until forecasts are read, a weather move with readings only after it goes to review, since a forecast changed before the move would explain it too.",
         "label_confidence": "high"
       }
     },
@@ -1638,12 +1638,12 @@
       ],
       "expect": {
         "route": "weather",
-        "label": "unexplained",
-        "status": "published",
+        "label": "needs_review",
+        "status": "review",
         "cites": [
           "E3"
         ],
-        "why": "78.1 and 79.0 before the move up are under 80; E3 80.6 at 17:53 is after.",
+        "why": "78.1 and 79.0 before the move up are under 80; E3 80.6 at 17:53 is after. Relabelled needs_review/review on 12 December 2026: until forecasts are read, a weather move with readings only after it goes to review, since a forecast changed before the move would explain it too.",
         "label_confidence": "high"
       }
     },
@@ -1736,12 +1736,12 @@
       ],
       "expect": {
         "route": "weather",
-        "label": "unexplained",
-        "status": "published",
+        "label": "needs_review",
+        "status": "review",
         "cites": [
           "E3"
         ],
-        "why": "22.1 and 20.3 before the move up are not under 20; E3 19.4 at 12:53 is after.",
+        "why": "22.1 and 20.3 before the move up are not under 20; E3 19.4 at 12:53 is after. Relabelled needs_review/review on 12 December 2026: until forecasts are read, a weather move with readings only after it goes to review, since a forecast changed before the move would explain it too.",
         "label_confidence": "high"
       }
     },

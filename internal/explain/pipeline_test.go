@@ -167,17 +167,30 @@ func TestPrepareCapsWhatTheFeedSupplies(t *testing.T) {
 }
 
 func TestEvidenceOnlyAfterIsUnexplained(t *testing.T) {
-	// The nil verifier is an empty script: "unexplained" at high confidence publishes without a second pass.
-	f, _, err := run(t, world(), &fakeLLM{replies: []string{routeWeather, citeAfter}}, nil, testMv)
+	// Publisher-timed news only after the move. The nil verifier is an empty script:
+	// "unexplained" at high confidence publishes without a second pass.
+	w := world()
+	for i := range w.items {
+		w.items[i].TimeKind = market.TimePublished
+	}
+	routeNews := `{"kind":"news","query":"nyc temperature","confidence":0.9}`
+	f, _, err := run(t, w, &fakeLLM{replies: []string{routeNews, citeAfter}}, nil, testMv)
 	if err != nil || f.Label != market.Unexplained || f.PublicInfoBefore || f.Status != market.Published {
 		t.Fatalf("%+v %v", f, err)
 	}
 	// The same evidence with a failed source must not be called unexplained.
-	w := world()
 	w.fetchErr = errors.New("source down")
-	f, _, err = run(t, w, &fakeLLM{replies: []string{routeWeather, citeAfter}}, nil, testMv)
+	f, _, err = run(t, w, &fakeLLM{replies: []string{routeNews, citeAfter}}, nil, testMv)
 	if err != nil || f.Label != market.NeedsReview || f.Status != market.Review || f.EvidenceComplete {
 		t.Fatalf("incomplete evidence: %+v %v", f, err)
+	}
+}
+
+func TestWeatherReadingOnlyAfterGoesToReview(t *testing.T) {
+	// Forecasts are not read, so a reading after the move cannot rule out a forecast before it.
+	f, _, err := run(t, world(), &fakeLLM{replies: []string{routeWeather, citeAfter}}, nil, testMv)
+	if err != nil || f.Label != market.NeedsReview || f.Status != market.Review || len(f.Evidence) != 1 || !strings.Contains(f.Explanation, "Forecasts are not read") {
+		t.Fatalf("%+v %v", f, err)
 	}
 }
 
@@ -204,7 +217,7 @@ func TestRepairKeepsTheReplyWithFewestProblems(t *testing.T) {
 	oneBad := `{"relevant":[{"id":"E2","quote":"observed temperature 54.0°F","supports":"yes"},{"id":"E1","quote":"made up words","supports":"yes"}],"summary":"A reading above 52°F was observed after the move.","confidence":0.9}`
 	worse := `{"relevant":[{"id":"E9","quote":"made up words","supports":"yes"},{"id":"E8","quote":"x","supports":"maybe"}],"summary":"","confidence":7}`
 	f, _, err := run(t, world(), &fakeLLM{replies: []string{routeWeather, oneBad, worse, worse}}, &fakeLLM{replies: []string{citeAfter}}, testMv)
-	if err != nil || len(f.Evidence) != 1 || f.Evidence[0].ID != "E2" || f.Label != market.Unexplained {
+	if err != nil || len(f.Evidence) != 1 || f.Evidence[0].ID != "E2" || f.Label != market.NeedsReview {
 		t.Fatalf("the better first reply was thrown away for a worse retry: %+v %v", f, err)
 	}
 }
@@ -274,7 +287,7 @@ func TestModelCannotCallAReadingBelowTheLineSupport(t *testing.T) {
 	}
 	both := `{"relevant":[{"id":"E1","quote":"observed temperature 51.1°F","supports":"yes"},{"id":"E2","quote":"observed temperature 53.1°F","supports":"yes"}],"summary":"Readings near and above 52°F were observed.","confidence":0.9}`
 	f, _, err := run(t, w, &fakeLLM{replies: []string{routeWeather, both}}, &fakeLLM{replies: []string{both}}, testMv)
-	if err != nil || f.Label != market.Unexplained || len(f.Evidence) != 1 || f.Evidence[0].ID != "E2" {
+	if err != nil || f.Label != market.NeedsReview || len(f.Evidence) != 1 || f.Evidence[0].ID != "E2" {
 		t.Fatalf("a reading below the line was accepted as support: %+v %v", f, err)
 	}
 }

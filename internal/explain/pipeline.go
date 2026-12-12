@@ -164,6 +164,13 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 	if f.Explanation == "" {
 		f.Explanation = ruleSummary(dec)
 	}
+	if dec.Label == market.Unexplained && kind == market.Weather {
+		// A reading after the move matches it, but a forecast raised before the move would explain it too.
+		// shortcut: no forecasts are read, so weather never publishes "unexplained"; read NWS forecasts (PFM) and drop this branch.
+		f.Label, f.PublicInfoBefore, f.LeadTimeSeconds = market.NeedsReview, false, 0
+		f.Explanation = "Readings consistent with the move were found only after it. Forecasts are not read yet, and a changed forecast before the move would explain it, so this needs review."
+		return f, false, nil
+	}
 	if dec.Label == market.NeedsReview {
 		return f, false, nil // nothing to be confident about
 	}
