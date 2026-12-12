@@ -505,6 +505,18 @@ func TestFedStatementAgainstTheMoveGoesToReviewWithoutAModelCall(t *testing.T) {
 	}
 }
 
+func TestFedNeverAsksTheModelToVerify(t *testing.T) {
+	// The page for another day failed, so the evidence is incomplete and the score falls short of publishing.
+	// The rule still found the statement before the move: review, not a verify call.
+	w, mv := fedWorld()
+	w.fedErr = errors.New("federalreserve.gov: status 503")
+	mv.WindowStart, mv.WindowEnd = ws, ws.Add(5*time.Minute)
+	f, _, err := run(t, w, &fakeLLM{replies: []string{fedSummary, `{"answer":"yes","reason":"r"}`}}, nil, mv)
+	if err != nil || f.Label != market.Explained || f.Status != market.Review || f.EvidenceComplete || f.ModelCalls != 1 {
+		t.Fatalf("%+v %v", f, err)
+	}
+}
+
 func TestFedWithoutAStatementTakesTheNewsPath(t *testing.T) {
 	// The statement page failed and nothing parsed: route and extract as for any news market, and the
 	// failed read keeps the evidence incomplete, so a news item after the move cannot make it unexplained.

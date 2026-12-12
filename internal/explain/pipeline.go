@@ -237,10 +237,14 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 	// Step 4: confidence, then branch.
 	f.Confidence = Score(Inputs{Coverage: ext.Coverage(), Model: ext.Confidence, Complete: f.EvidenceComplete, Margin: dec.Margin}, p.o.Weights)
 	act := Branch(f.Confidence, p.o.Thresholds)
-	if act == ActPublish && dec.Label == market.Explained && kind != market.Fed {
+	switch {
+	case kind == market.Fed && act == ActVerify:
+		// On the Fed path a rule, not the model, judged support, and the one model call wrote the summary.
+		// A score short of publishing (a statement page that failed on another day) goes to a person instead.
+		act = ActReview
+	case act == ActPublish && dec.Label == market.Explained && kind != market.Fed:
 		// "Explained" closes a case, and whether the evidence really bears on the move is the model's
 		// judgement, which the quote check cannot test. So it never publishes on one pass, however confident.
-		// On the Fed path a rule, not the model, made that judgement, so there is nothing for a second pass to check.
 		act = ActVerify
 	}
 	switch act {

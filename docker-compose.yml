@@ -7,7 +7,8 @@ name: uc2
 # The default model was chosen from `make bench` (see README). Used by both the pull and the worker.
 x-llm-model: &llm-model ${LLM_MODEL:-nemotron-3-nano:4b}
 
-# How far back the detector re-reads trades on start. kalshi.trades keeps exactly this much (topic-init), since
+# How far back the detector re-reads trades on start. kalshi.trades keeps about this much (topic-init sets retention
+# and segment roll to it; a segment is deleted whole, so a trade can stay up to twice as long), since
 # nothing else reads that topic: no Kalshi trade is stored longer than the detector needs it.
 x-lookback: &lookback ${DETECT_LOOKBACK:-65m}
 
@@ -57,7 +58,7 @@ services:
         rpk -X brokers=redpanda:9092 topic create kalshi.trades.skipped kalshi.moves kalshi.dlq -p 6 -c retention.ms=604800000
         rpk -X brokers=redpanda:9092 topic create kalshi.trades -p 6
         rpk -X brokers=redpanda:9092 topic create kalshi.findings -p 6 -c cleanup.policy=compact
-        rpk -X brokers=redpanda:9092 topic alter-config kalshi.trades --set retention.ms=$$trades_ms &&
+        rpk -X brokers=redpanda:9092 topic alter-config kalshi.trades --set retention.ms=$$trades_ms --set segment.ms=$$trades_ms &&
         rpk -X brokers=redpanda:9092 topic describe kalshi.trades kalshi.trades.skipped kalshi.moves kalshi.dlq kalshi.findings >/dev/null
     restart: "no"
 
