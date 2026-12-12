@@ -97,7 +97,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 
 	pipe := explain.New(
-		explain.Deps{LLM: model, Verifier: verifier, Markets: ev, Evidence: ev, Seen: st},
+		explain.Deps{LLM: model, Verifier: verifier, Markets: ev, Evidence: worker.LogEvidence(ev, log), Seen: st},
 		explain.Options{Thresholds: explain.Thresholds(cfg.Thresholds), Weights: explain.Weights(cfg.Weights), NearClose: cfg.NearClose, NearCloseReview: cfg.NearCloseReview, Model: cfg.LLM.Model, Now: time.Now},
 	)
 	h := worker.New(pipe, m, log)
