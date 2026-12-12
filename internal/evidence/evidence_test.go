@@ -239,8 +239,8 @@ func TestNewsFallsBackToRSS(t *testing.T) {
 		t.Fatalf("%v %+v", err, items)
 	}
 	// One publisher's feed is not a news search: the GDELT failure still marks the evidence incomplete.
-	if err == nil || !strings.Contains(err.Error(), "429") {
-		t.Fatalf("fallback items must come with the GDELT error, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "429") || !errors.Is(err, market.ErrFallbackOnly) {
+		t.Fatalf("fallback items must come with the GDELT error and the fallback-only mark, got %v", err)
 	}
 	if got := items[0].Fetched; got.Before(now) || time.Since(got) > time.Minute {
 		t.Fatalf("our own fetch time must be recorded next to the published time: %v", got)
@@ -250,7 +250,7 @@ func TestNewsFallsBackToRSS(t *testing.T) {
 		t.Fatalf("requests: %v", paths)
 	}
 	c.lastNews, rssFails = time.Time{}, true
-	if items, err := c.Fetch(ctx, market.News, market.Market{}, "statement rates", now.Add(-time.Hour), now); err == nil || len(items) != 0 || !strings.Contains(err.Error(), "503") {
+	if items, err := c.Fetch(ctx, market.News, market.Market{}, "statement rates", now.Add(-time.Hour), now); err == nil || len(items) != 0 || !strings.Contains(err.Error(), "503") || errors.Is(err, market.ErrFallbackOnly) {
 		t.Fatalf("both sources down: %v %+v", err, items)
 	}
 }

@@ -5,6 +5,7 @@
 package market
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -38,6 +39,10 @@ const (
 	TimeSeen      = "seen"      // when the crawler first saw the article (GDELT seendate)
 	TimePublished = "published" // the publisher's own release time (RSS pubDate)
 )
+
+// ErrFallbackOnly is joined to the main source's error when the fallback source was read without error.
+// It lets the finding say the fallback was read and held nothing, rather than that nothing could be read.
+var ErrFallbackOnly = errors.New("only the fallback source was read")
 
 // Citation is an evidence item the model called relevant, with a quote we verified.
 type Citation struct {

@@ -46,6 +46,9 @@ func (c *Client) news(ctx context.Context, query string, from, to time.Time) ([]
 	// The fallback feed is one publisher, not a news search, so its items are returned together with the
 	// GDELT error: the evidence stays incomplete, which rules out "unexplained" on what one feed happens to hold.
 	items, rerr := c.rss(ctx, q, from, to)
+	if rerr == nil {
+		rerr = market.ErrFallbackOnly
+	}
 	return items, errors.Join(err, rerr)
 }
 

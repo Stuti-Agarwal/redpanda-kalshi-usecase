@@ -376,6 +376,19 @@ func TestEarlyStopsMakeNoExtraModelCalls(t *testing.T) {
 	if err != nil || f.Label != market.NeedsReview || f.ModelCalls != 1 {
 		t.Fatalf("no evidence: %+v %v", f, err)
 	}
+
+	// The fallback feed was read and held nothing: say so, not that nothing could be read.
+	for ferr, want := range map[error]string{
+		errors.Join(errors.New("gdelt 429"), market.ErrFallbackOnly): "fallback feed was read and had nothing",
+		errors.Join(errors.New("gdelt 429"), errors.New("rss 503")):  "could not be read, so",
+	} {
+		w = world()
+		w.items, w.fetchErr = nil, ferr
+		f, _, err = run(t, w, &fakeLLM{replies: []string{routeWeather}}, nil, testMv)
+		if err != nil || f.Label != market.NeedsReview || f.EvidenceComplete || !strings.Contains(f.Explanation, want) {
+			t.Fatalf("%v: %+v %v", ferr, f, err)
+		}
+	}
 }
 
 func TestLargeNearCloseMoveGoesToReview(t *testing.T) {

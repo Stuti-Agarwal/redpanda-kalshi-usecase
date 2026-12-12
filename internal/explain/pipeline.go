@@ -131,7 +131,10 @@ func (p *Pipeline) Run(ctx context.Context, mv market.Move, version int64) (f ma
 	f.EvidenceComplete = ferr == nil && !cut
 	if len(items) == 0 {
 		f.Explanation = "No public evidence was found for this market around the move."
-		if ferr != nil {
+		switch {
+		case errors.Is(ferr, market.ErrFallbackOnly):
+			f.Explanation = "The main news source could not be read. The fallback feed was read and had nothing on this market around the move, so the move could not be fully checked."
+		case ferr != nil:
 			f.Explanation = "The evidence source could not be read, so the move could not be checked."
 		}
 		return f, false, nil
