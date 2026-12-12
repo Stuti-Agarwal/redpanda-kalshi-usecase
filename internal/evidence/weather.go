@@ -44,5 +44,5 @@ func (c *Client) weather(ctx context.Context, station string, from, to time.Time
 		})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Time.Before(items[j].Time) })
-	return lastN(items, maxItems), nil
+	return items, nil
 }

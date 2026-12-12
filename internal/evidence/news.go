@@ -136,7 +136,7 @@ func parseRSS(r io.Reader, source, q string, from, to time.Time) ([]market.Item,
 		items = append(items, market.Item{Source: source, URL: strings.TrimSpace(it.Link), Time: t.UTC(), Text: title, TimeKind: market.TimePublished})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Time.Before(items[j].Time) })
-	return lastN(items, maxItems), nil
+	return items, nil
 }
 
 // pubDate parses an RSS date with a numeric offset or GMT/UTC. Go reads any other zone name
