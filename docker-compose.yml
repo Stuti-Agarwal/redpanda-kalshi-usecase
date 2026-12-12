@@ -7,6 +7,10 @@ name: uc2
 # The default model was chosen from `make bench` (see README). Used by both the pull and the worker.
 x-llm-model: &llm-model ${LLM_MODEL:-nemotron-3-nano:4b}
 
+# How far back the detector re-reads trades on start. kalshi.trades keeps exactly this much (topic-init), since
+# nothing else reads that topic: no Kalshi trade is stored longer than the detector needs it.
+x-lookback: &lookback ${DETECT_LOOKBACK:-65m}
+
 # Database passwords have local-only defaults: Postgres is not published outside the compose network.
 x-go: &go
   build: .
@@ -37,12 +41,23 @@ services:
     image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
     depends_on:
       redpanda: { condition: service_healthy }
+    environment:
+      DETECT_LOOKBACK: *lookback
     entrypoint: ["/bin/sh", "-c"]
-    # Creating a topic that exists is an error, so the last line decides the exit code.
+    # Creating a topic that exists is an error, so the alter and describe lines decide the exit code.
+    # The awk turns a Go duration into milliseconds, or fails.
+    # shortcut: whole h, m, s and ms parts only ("1.5h" is refused here though the detector takes it); write "90m".
     command:
       - |
-        rpk -X brokers=redpanda:9092 topic create kalshi.trades kalshi.trades.skipped kalshi.moves kalshi.dlq -p 6 -c retention.ms=604800000
+        trades_ms=$$(echo "$$DETECT_LOOKBACK" | awk '{ s = $$0; t = 0
+          while (s != "") { if (!match(s, /^[0-9]+(ms|h|m|s)/)) exit 1
+            u = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1); n = u + 0
+            t += u ~ /ms$$/ ? n : u ~ /h$$/ ? n * 3600000 : u ~ /m$$/ ? n * 60000 : n * 1000 }
+          printf "%d", t }') && [ "$${trades_ms:-0}" -gt 0 ] || { echo "DETECT_LOOKBACK=$$DETECT_LOOKBACK is not a positive duration like 65m"; exit 1; }
+        rpk -X brokers=redpanda:9092 topic create kalshi.trades.skipped kalshi.moves kalshi.dlq -p 6 -c retention.ms=604800000
+        rpk -X brokers=redpanda:9092 topic create kalshi.trades -p 6
         rpk -X brokers=redpanda:9092 topic create kalshi.findings -p 6 -c cleanup.policy=compact
+        rpk -X brokers=redpanda:9092 topic alter-config kalshi.trades --set retention.ms=$$trades_ms &&
         rpk -X brokers=redpanda:9092 topic describe kalshi.trades kalshi.trades.skipped kalshi.moves kalshi.dlq kalshi.findings >/dev/null
     restart: "no"
 
@@ -119,10 +134,13 @@ services:
     entrypoint: ["ollama", "pull", *llm-model]
     restart: "no"
 
-  # Local stand-in for the Kalshi API. Idle unless KALSHI_BASE_URL points at it:
+  # Local stand-in for the Kalshi API, opt-in: started only with the stub profile, and used only when
+  # KALSHI_BASE_URL points at it. Both go in .env:
+  #   COMPOSE_PROFILES=stub
   #   KALSHI_BASE_URL=http://kalshi-stub:8080/trade-api/v2
   kalshi-stub:
     <<: *go
+    profiles: [stub]
     command: ["/app/stub"]
     environment:
       STUB_WINDOW: ${DETECT_WINDOW:-5m}
@@ -138,7 +156,7 @@ services:
     depends_on:
       topic-init: { condition: service_completed_successfully }
       migrate: { condition: service_completed_successfully }
-      kalshi-stub: { condition: service_healthy }
+      kalshi-stub: { condition: service_healthy, required: false } # waited for only when the stub profile is on
     working_dir: /connect
     volumes:
       - ./connect:/connect:ro
@@ -171,6 +189,7 @@ services:
     environment:
       KAFKA_BROKERS: redpanda:9092
       DETECT_WINDOW: ${DETECT_WINDOW:-5m}
+      DETECT_LOOKBACK: *lookback
       DETECT_MIN_DELTA: ${DETECT_MIN_DELTA:-0.15}
       DETECT_MIN_CONTRACTS: ${DETECT_MIN_CONTRACTS:-200}
       DETECT_VOLUME_MULT: ${DETECT_VOLUME_MULT:-4}
