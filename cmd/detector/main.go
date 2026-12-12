@@ -60,7 +60,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	m := ops.NewMetrics(reg)
 	det := detect.New(detect.Config{
 		Window: cfg.Window, Grace: cfg.Grace, MinDelta: cfg.MinDelta, MinContracts: cfg.MinContracts,
-		VolumeMult: cfg.VolumeMult, Baseline: time.Hour, IdleEvict: cfg.IdleEvict,
+		VolumeMult: cfg.VolumeMult, Baseline: config.DetectBaseline, IdleEvict: cfg.IdleEvict,
 	})
 
 	late := 0 // only the tail goroutine touches it

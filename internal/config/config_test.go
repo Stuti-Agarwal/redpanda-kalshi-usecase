@@ -102,9 +102,13 @@ func TestDetector(t *testing.T) {
 	if err != nil || c.Window != 5*time.Minute || c.MinDelta != 0.15 || c.MinContracts != 200 || c.VolumeMult != 4 || c.Lookback != 65*time.Minute {
 		t.Fatalf("%+v %v", c, err)
 	}
-	for key, val := range map[string]string{"DETECT_WINDOW": "0s", "DETECT_MIN_DELTA": "15", "DETECT_LOOKBACK": "1m", "DETECT_GRACE": "soon"} {
-		if _, err := LoadDetector(getenv(map[string]string{key: val})); err == nil || !strings.Contains(err.Error(), "DETECT_") {
-			t.Errorf("%s=%s accepted: %v", key, val, err)
+	// A 2h window with a long enough lookback once passed and split the baseline into zero windows: no move was ever reported.
+	for _, bad := range []map[string]string{
+		{"DETECT_WINDOW": "0s"}, {"DETECT_WINDOW": "2h", "DETECT_LOOKBACK": "3h"},
+		{"DETECT_MIN_DELTA": "15"}, {"DETECT_LOOKBACK": "1m"}, {"DETECT_GRACE": "soon"},
+	} {
+		if _, err := LoadDetector(getenv(bad)); err == nil || !strings.Contains(err.Error(), "DETECT_") {
+			t.Errorf("%v accepted: %v", bad, err)
 		}
 	}
 }

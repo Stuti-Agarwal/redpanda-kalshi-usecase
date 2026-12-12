@@ -141,6 +141,9 @@ func (e *env) check(ok bool, msg string) {
 	}
 }
 
+// DetectBaseline is the trailing span the detector averages volume over, in whole windows, so a window must fit in it.
+const DetectBaseline = time.Hour
+
 func LoadDetector(getenv func(string) string) (Detector, error) {
 	e := &env{get: getenv}
 	c := Detector{
@@ -157,7 +160,7 @@ func LoadDetector(getenv func(string) string) (Detector, error) {
 		VolumeMult:   e.float("DETECT_VOLUME_MULT", 4),
 		IdleEvict:    e.duration("DETECT_IDLE_EVICT", 2*time.Hour),
 	}
-	e.check(c.Window > 0, "DETECT_WINDOW must be positive")
+	e.check(c.Window > 0 && c.Window <= DetectBaseline, "DETECT_WINDOW must be positive and at most one hour, the baseline span")
 	e.check(c.MinDelta > 0 && c.MinDelta <= 1, "DETECT_MIN_DELTA must be in (0,1]")
 	e.check(c.Lookback >= c.Window, "DETECT_LOOKBACK must be at least one window")
 	return c, errors.Join(e.errs...)
