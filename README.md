@@ -258,6 +258,22 @@ Decisions on where the model-made labels differed from the draft, 12 December 20
 9. **Pipeline 17, 18:** the check should compare whole degrees, as the CLI report the markets settle on does; stays `explained` (medium) until the code rounds.
 10. **Pipeline 13, 14 citations:** keep them allowed: the FOMC titles are the event the market settles on, and verify catches the missing direction.
 
+Live run, 12 December 2026, 19:58 to 20:14 UTC. Kalshi: stub (`make live-check` against the live API: "remote error: tls: handshake failure", DNS answer 146.112.61.106). NWS, GDELT and the Federal Reserve feed live. `nemotron-3-nano:4b` on the Mac's Ollama. `DETECT_WINDOW=1m`, `STUB_JUMP_EVERY=3`, `DETECT_VOLUME_MULT=1`.
+
+| Stage | Count |
+|---|---|
+| Ingest polls (all 2xx) | 204 |
+| `kalshi.trades` / `kalshi.trades.skipped` | 1,396 / 122 |
+| Moves: detector / injected by hand (news) / recheck | 7 / 4 / 1 |
+| Findings in Postgres | 11, all `needs_review` / `review`; 0 DLQ |
+| Model calls | 20 |
+| NWS fetches / timed out at 10 s | 7 / 1 |
+| GDELT fetches / failed | 5 / 5: 3 timed out awaiting headers, 1 TLS handshake timeout (with `FETCH_TIMEOUT=30s`), 1 before the error was logged. curl: one 200 in 9.3 s, then two 429s after TLS handshakes of 13.6 s (Mac) and 9.8 s (container) |
+| Fed feed reads after GDELT failed / reads with an item in the window | 5 / 2 (the same release, a move and its recheck) |
+| Detector: window end to move | 1 s |
+| Worker start to Postgres row, weather, 2 model calls | 4.9 to 7.5 s (11.6 s with the NWS timeout) |
+| Worker start to Postgres row, news (GDELT timeout) | 9.0 to 13.6 s |
+
 ## What is not verified
 
 - **The live Kalshi API.** Blocked on the build network, and the block was not worked around. Field names, the `min_ts` and `cursor` parameters and newest-first ordering are taken from recorded samples and the public docs. `make live-check` tests exactly these; it has only been run against the stub (where it reports `OK`, and correctly flags the stub's deliberately malformed trade) and against the blocked network (where it reports `request failed`).
